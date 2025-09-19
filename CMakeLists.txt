@@ -1,0 +1,65 @@
+cmake_minimum_required(VERSION 3.18)
+project(Compression LANGUAGES CXX CUDA)
+
+# Set C++ standard to C++17
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+
+# Set CUDA standard to C++17 as well
+set(CMAKE_CUDA_STANDARD 17)
+set(CMAKE_CUDA_STANDARD_REQUIRED ON)
+
+# Find all .cpp files recursively
+file(GLOB_RECURSE CPP_SRC_FILES
+    CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cpp"
+)
+
+# Find all .cu files recursively
+file(GLOB_RECURSE CU_SRC_FILES
+    CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/*.cu"
+)
+
+message(STATUS "CU_SOURCES:  ${CPP_SRC_FILES}")
+message(STATUS "CPP_SOURCES: ${CU_SRC_FILES}")
+
+# make sure cuda enabled
+find_package(CUDAToolkit REQUIRED)
+
+# Add C++ library from .cpp files
+add_library(src_cpu STATIC ${CPP_SRC_FILES})
+target_include_directories(src_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(src_cpu PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_include_directories(src_cpu PUBLIC ${CUDAToolkit_INCLUDE_DIRS})
+
+# Set default build type to Debug if not specified
+if(NOT CMAKE_BUILD_TYPE)
+  set(CMAKE_BUILD_TYPE Debug CACHE STRING "Choose the type of build." FORCE)
+  set(CMAKE_CXX_FLAGS_DEBUG "-g")
+  set(CMAKE_CUDA_FLAGS_DEBUG "-G")  # -G enables device-level debug symbols for CUDA
+endif()
+
+# Add CUDA library from .cu files
+add_library(src_cuda STATIC ${CU_SRC_FILES})
+target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+
+
+# Add example executable
+add_executable(test.exe examples/main.cpp)
+
+# Set output directory to ${CMAKE_BINARY_DIR}/examples
+set_target_properties(test.exe PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples
+)
+
+# Link the C++ and CUDA libraries
+target_link_libraries(test.exe PRIVATE src_cpu src_cuda)
+
+# Include directories for the executable (optional if covered by linked libs)
+target_include_directories(test.exe PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    ${CMAKE_CURRENT_SOURCE_DIR}/src
+    ${CUDAToolkit_INCLUDE_DIRS}
+)
