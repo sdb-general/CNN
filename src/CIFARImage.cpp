@@ -3,38 +3,43 @@
 #include <iostream>
 
 // Contstructor which allocates storage
-CIFAR::Image::Image(bool alloc) {
-  // make space for 3 kB
-  red   = new char[3 *1024];
-  green = red + 1024;
-  blue  = red + 2 * 1024;
+CIFAR::Image::Image(uint32_t size) {
+  label = new Label[size];
+  r     = new char[size * 1024];
+  g     = new char[size * 1024];
+  b     = new char[size * 1024];
 }
 
 CIFAR::Image::Image(Image&& other) :
-  red(other.red), green(other.green), blue(other.blue)
+  r(other.r), g(other.g), b(other.b)
 {
-  other.red = other.green = other.blue = nullptr;
+  other.r = other.g = other.b = nullptr;
 }
 
 CIFAR::Image& CIFAR::Image::operator=(Image&& other) {
   if (this != &other) {
-    delete[] red;
-    red   = other.red;
-    green = other.green;
-    blue  = other.blue;
+    delete[] r;
+    delete[] g;
+    delete[] b;
+    r = other.r;
+    g = other.g;
+    b = other.b;
 
-    other.red = other.green = other.blue = nullptr;
+    other.r = other.g = other.b = nullptr;
   }
   return *this;
 }
 
 // Destructor that deallocates
 CIFAR::Image::~Image() {
-  delete[] red;
+  delete[] r;
+  delete[] g;
+  delete[] b;
+  delete[] label;
 }
 
 // Bool indicates success
-bool CIFAR::ReadFromFile(char* filename, std::vector<Image>& images) {
+bool CIFAR::ReadFromFile(char* filename, Image& images) {
   FILE* fp = std::fopen(filename, "rb");
 
   if (!fp) {
@@ -43,28 +48,26 @@ bool CIFAR::ReadFromFile(char* filename, std::vector<Image>& images) {
   }
 
   char c;
+  int i = 0;
 
   while (true) {
-    Image next;
-
     // Read the label
-    if (std::fread(&next.label, 1, 1, fp) != 1)
+    if (std::fread((images.label + i), 1, 1, fp) != 1)
       break; // EOF or read error
 
-    // Read red channel
-    if (std::fread(next.red, 1, 1024, fp) != 1024)
+    // Read r channel
+    if (std::fread((images.r + i*1024), 1, 1024, fp) != 1024)
       break;
 
-    // Read green channel
-    if (std::fread(next.green, 1, 1024, fp) != 1024)
+    // Read g channel
+    if (std::fread((images.g + i*1024), 1, 1024, fp) != 1024)
       break;
 
-    // Read blue channel
-    if (std::fread(next.blue, 1, 1024, fp) != 1024)
+    // Read b channel
+    if (std::fread((images.b + i*1024), 1, 1024, fp) != 1024)
       break;
 
-    images.push_back(std::move(next));
+    i++;
   }
-
   return true;
 }

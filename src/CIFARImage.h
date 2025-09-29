@@ -1,19 +1,21 @@
 #pragma once
-#include <vector>
+#include <stdint.h>
+#include "Tensor.h"
 
 namespace CIFAR {
   enum class Label {airplane, automobile, bird, cat, deer, dog, frog, horse, ship, truck};
   struct     Image;
-  bool ReadFromFile(char* filename, std::vector<Image>& images);
+  bool ReadFromFile(char* filename, Image& images);
 } // namespace CIFAR
 
 struct CIFAR::Image {
-  Label label;
-  char* red;
-  char* green;
-  char* blue;
+  Label*   label;
+  char*    r;
+  char*    g;
+  char*    b;
+  uint32_t size;
 
-  Image(bool alloc=true);
+  Image(uint32_t size);
   ~Image();
 
   Image(const Image&) = delete; // no copies

@@ -22,5 +22,27 @@ activation map, with shape:
 
 (number of inputs) × (feature map height) × (feature map width) × (feature map channels)
 
-How to pick the height and width of the feature map? And the number of channels?
-The weights of each convolutional are important too. How do we learn them?
+The sizes of these will be set by the size of the kernel and the stride.
+
+There are a number of things we also need to consider:
+  - padding
+
+
+# The Tensor class
+
+For now we avoid templating, apart image height/width. The datatype will be char everywhere, since 
+that's what we read from the CIFAR dataset.
+
+We need to get the CIFAR data into tensor form, on the device, that means:
+
+Allocating enough space on the device to copy the raw data into (remember we need to )
+
+# Performance
+
+Memory is going to be the big hold-up. 
+
+Look into using constant memory for the kernels
+
+# Debugging
+
+use `set cuda break_on_launch application` to always get a breakpoint in the cuda kernel
