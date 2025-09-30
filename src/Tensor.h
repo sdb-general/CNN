@@ -1,6 +1,7 @@
 #pragma once
 #include <stdint.h>
 #include <cassert>
+#include <iostream>
 
 #include "Utils.h"
 
@@ -14,7 +15,7 @@ enum class PadStrategy {Zeros};
 // For now, minimal templating
 template <typename dtype>
 class Tensor {
-private:
+public:
   // number of images
   uint32_t _input_size;
   uint32_t _width;
@@ -31,6 +32,9 @@ public:
   void Pad(uint32_t pad_size, PadStrategy strat=PadStrategy::Zeros);
   void CopyToChannel(uint32_t channel_id, dtype* data);
 
+  template <typename TargetType>
+  Tensor<TargetType> ConvertType();
+
   // helper functions
   inline uint32_t imageSize()   const { return _width * _height; }
   inline uint32_t channelSize() const { return _input_size * imageSize(); }
@@ -40,6 +44,7 @@ template <typename dtype>
 inline Tensor<dtype>::Tensor(uint32_t input_size, uint32_t width, uint32_t height, uint32_t channels)
   : _input_size(input_size), _width(width), _height(height), _channels(channels)
 {
+  std::cout << "Constructing Tensor at " << std::hex << (void*)this << "\n";
   // allocate enough space for all of them
   cudaErrorCheck( cudaMalloc((void**)&_dev_data, _input_size * _width * _height * _channels * sizeof(dtype)) );
 }
@@ -47,6 +52,7 @@ inline Tensor<dtype>::Tensor(uint32_t input_size, uint32_t width, uint32_t heigh
 template <typename dtype>
 inline Tensor<dtype>::~Tensor()
 {
+  std::cout << "Destroying Tensor at " << std::hex << (void*)this << "\n";
   cudaFree(_dev_data);
 }
 
@@ -58,3 +64,4 @@ inline void Tensor<dtype>::CopyToChannel(uint32_t channel_id, dtype* src_data) {
   dtype* dest = _dev_data + channel_id * channelSize();
   cudaMemcpy((void*)dest, (void*)src_data, channelSize()*sizeof(dtype), cudaMemcpyHostToDevice);
 }
+

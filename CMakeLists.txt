@@ -47,7 +47,7 @@ target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 
 # Add example executable
-add_executable(test.exe examples/main.cpp)
+add_executable(test.exe examples/main.cu)
 
 # Set output directory to ${CMAKE_BINARY_DIR}/examples
 set_target_properties(test.exe PROPERTIES

@@ -1,4 +1,5 @@
 #include "Tensor.h"
+#include "Tensor.cuh"
 
 template <>
 __global__ void Kernels::Pad<char>(char* dst, char* src, uint32_t width, uint32_t height, uint32_t pad_size, uint32_t num_images, uint32_t old_image_size, uint32_t new_image_size) {
@@ -68,7 +69,7 @@ void Tensor<char>::Pad(uint32_t pad_size, PadStrategy strat) {
 
   // launch kernel
   dim3 blocks(_input_size, _channels, 1);
-  dim3 threads(_width, _height);
+  dim3 threads(_width, _height, 1);
   uint32_t bytes = imageSize() * sizeof(char);
 
   Kernels::Pad<char> <<<blocks, threads, bytes>>>( new_dev_data, _dev_data, _width, _height, pad_size, _input_size, imageSize(), new_image_size );

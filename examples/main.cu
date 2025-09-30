@@ -1,5 +1,5 @@
 #include "CIFARImage.h"
-#include "Tensor.h"
+#include "Tensor.cuh"
 #include <iostream>
 
 /*
@@ -23,5 +23,8 @@ int main() {
   t.CopyToChannel(2, images.b);
 
   t.Pad(2);
+
+  Tensor<float> t_float = t.ConvertType<float>();
+
   return 0;
 }

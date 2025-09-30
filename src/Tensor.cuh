@@ -2,56 +2,31 @@
 
 #include "Tensor.h"
 
-template <typename dtype>
-inline void Tensor<dtype>::Pad(uint32_t pad_size, PadStrategy strat) {
-  /*
-  need to:
-    - update height and width
-    - maybe add some leeway so that each image is aligned to 32 byte boundary
-    - figure out how template specialisations take precedent
-  */
-  assert(pad_size <= 12);
+namespace Kernels{
+  template <typename SourceType, typename TargetType>
+  __global__ void ConvertType( TargetType* dst, SourceType* src, uint32_t width, uint32_t height, uint32_t num_images, uint32_t channels) {
+    uint32_t array_length = width * height * num_images * channels;
 
-  // work out how much space we need for the new array
-  dtype* new_dev_data;
+    int tid_x = blockIdx.x * blockDim.x + threadIdx.x; // int bid_x = blockIdx.x;
 
-  uint32_t new_image_size = _height * _width * sizeof(dtype);
-  
-  // force to 32 byte boundary
-  if (new_image_size % 32 != 0) {
-    new_image_size += ( 32 - new_image_size % 32 );
+    if (tid_x < array_length)
+      dst[ tid_x ] = static_cast<TargetType>( src[  tid_x ] );
   }
-
-  // allocate new space
-  cudaMalloc( (void**)&new_dev_data, _input_size * new_image_size * _channels * sizeof(dtype) );
-
-  // launch kernel
-  dim3 blocks(_input_size, _channels, 1);
-  dim3 threads(_width, _height);
-  uint32_t bytes = imageSize() * sizeof(dtype);
-
-  Kernels::Pad<dtype> <<<blocks, threads, bytes>>>( new_dev_data, _dev_data, _width, _height, pad_size, _input_size );
-  cudaDeviceSynchronize();
-
-  // finally, update height and width
-  _width  += 2 * pad_size;
-  _height += 2 * pad_size;
 }
 
 
-template <typename dtype>
-inline __global__ void Pad(dtype* dst, dtype* src, uint32_t width, uint32_t height, uint32_t pad_size, uint32_t num_images) {
-  extern __shared__ dtype image_buffer[];
+template <typename SourceType>
+template <typename TargetType>
+inline Tensor<TargetType> Tensor<SourceType>::ConvertType() {
+  Tensor<TargetType> output( _input_size, _width, _height, _channels );
 
-  // the x block is for each subsequent image
-  // the y block is for each channel
-  dtype* image_base = src + blockIdx.x * width * height + blockIdx.y * num_images;
-  int tid_x = threadIdx.x;
-  int tid_y = threadIdx.y;
+  // launch kernel
+  dim3 blocks(imageSize() * _input_size * _channels / 1024 + 1, 1, 1);
+  dim3 threads(1024,1, 1);
 
-  // load the image, one dtype per thread
-  image_buffer[ tid_y * width + tid_x ] = image_base[ tid_y * width + tid_x ];
+  Kernels::ConvertType<<<blocks, threads>>>( output._dev_data, _dev_data, _width, _height, _input_size, _channels );
+  cudaErrorCheck( cudaPeekAtLastError() );
+  cudaErrorCheck( cudaDeviceSynchronize() );
 
-  __syncthreads();
-
+  return output;
 }
