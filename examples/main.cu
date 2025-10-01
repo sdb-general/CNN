@@ -18,9 +18,7 @@ int main() {
 
   Tensor<char> t(10000, 32, 32, 3);
 
-  t.CopyToChannel(0, images.r);
-  t.CopyToChannel(1, images.g);
-  t.CopyToChannel(2, images.b);
+  t.CopyToChannel(images.data);
 
   t.Pad(2);
 

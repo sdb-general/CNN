@@ -9,6 +9,7 @@ namespace Kernels{
 
     int tid_x = blockIdx.x * blockDim.x + threadIdx.x; // int bid_x = blockIdx.x;
 
+    // TODO: do we want to normalise here?
     if (tid_x < array_length)
       dst[ tid_x ] = static_cast<TargetType>( src[  tid_x ] );
   }

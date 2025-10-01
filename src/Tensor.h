@@ -30,7 +30,7 @@ public:
   Tensor(uint32_t input_size, uint32_t width, uint32_t height, uint32_t channels);
   ~Tensor();
   void Pad(uint32_t pad_size, PadStrategy strat=PadStrategy::Zeros);
-  void CopyToChannel(uint32_t channel_id, dtype* data);
+  void CopyToChannel(dtype* data);
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
@@ -58,10 +58,7 @@ inline Tensor<dtype>::~Tensor()
 
 template <typename dtype>
 // TODO: this blindly fetches the next lot of data with no bounds checking
-inline void Tensor<dtype>::CopyToChannel(uint32_t channel_id, dtype* src_data) {
-  assert(channel_id < _channels);
-
-  dtype* dest = _dev_data + channel_id * channelSize();
-  cudaMemcpy((void*)dest, (void*)src_data, channelSize()*sizeof(dtype), cudaMemcpyHostToDevice);
+inline void Tensor<dtype>::CopyToChannel(dtype* src_data) {
+  cudaMemcpy((void*)_dev_data, (void*)src_data, _channels*channelSize()*sizeof(dtype), cudaMemcpyHostToDevice);
 }
 

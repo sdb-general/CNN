@@ -23,11 +23,8 @@ __global__ void Kernels::Pad<char>(char* dst, char* src, uint32_t width, uint32_
   // on an image of 1312 bytes.
   
   const int total_threads_per_block = blockDim.x * blockDim.y; // ignore z since we launch with 1 there
-  // if (print) printf("total_threads_per_block = %d\n", total_threads_per_block);
   for (int i = 0; i < 2; i++) {
     int offset = tid_y * blockDim.y + tid_x + i * total_threads_per_block;
-    // if (print) printf("offset = %d\n", offset);
-    
     if ( offset < new_image_size ) {
       image_base_dst[offset] = 0; // should be zero
     }
@@ -68,7 +65,12 @@ void Tensor<char>::Pad(uint32_t pad_size, PadStrategy strat) {
   cudaErrorCheck(cudaMalloc( (void**)&new_dev_data, _input_size * new_image_size * _channels * sizeof(char) ));
 
   // launch kernel
-  dim3 blocks(_input_size, _channels, 1);
+
+  /*
+  The intention here is to use the x blocks to index the different images, and the y blocks
+  to index each of the channels, but it hasn't worked  
+  */
+  dim3 blocks( _input_size, _channels, 1);
   dim3 threads(_width, _height, 1);
   uint32_t bytes = imageSize() * sizeof(char);
 

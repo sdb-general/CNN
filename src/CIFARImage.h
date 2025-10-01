@@ -10,9 +10,7 @@ namespace CIFAR {
 
 struct CIFAR::Image {
   Label*   label;
-  char*    r;
-  char*    g;
-  char*    b;
+  char*    data;
   uint32_t size;
 
   Image(uint32_t size);

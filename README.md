@@ -30,12 +30,11 @@ There are a number of things we also need to consider:
 
 # The Tensor class
 
-For now we avoid templating, apart image height/width. The datatype will be char everywhere, since 
-that's what we read from the CIFAR dataset.
+We are making some changes. We are ditching the per-channel arrays and instead going to store
 
-We need to get the CIFAR data into tensor form, on the device, that means:
-
-Allocating enough space on the device to copy the raw data into (remember we need to )
+[r channel for image 0], [g channel for image 0], [b channel for image 0],
+[r channel for image 1], [g channel for image 1], [b channel for image 1],
+...
 
 # Performance
 
