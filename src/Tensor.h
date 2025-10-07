@@ -35,6 +35,9 @@ public:
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
 
+  Tensor<dtype> Convolute(); // can mark that one const
+  Tensor<dtype> ConvoluteSingleChannel(); // can mark that one const
+
   // helper functions
   inline uint32_t imageSize()   const { return _width * _height; }
   inline uint32_t channelSize() const { return _input_size * imageSize(); }

@@ -1,19 +1,8 @@
 #pragma once
 
 #include "Tensor.h"
+#include "Tensor_kernels.cuh"
 
-namespace Kernels{
-  template <typename SourceType, typename TargetType>
-  __global__ void ConvertType( TargetType* dst, SourceType* src, uint32_t width, uint32_t height, uint32_t num_images, uint32_t channels) {
-    uint32_t array_length = width * height * num_images * channels;
-
-    int tid_x = blockIdx.x * blockDim.x + threadIdx.x; // int bid_x = blockIdx.x;
-
-    // TODO: do we want to normalise here?
-    if (tid_x < array_length)
-      dst[ tid_x ] = static_cast<TargetType>( src[  tid_x ] );
-  }
-}
 
 
 template <typename SourceType>
@@ -26,6 +15,103 @@ inline Tensor<TargetType> Tensor<SourceType>::ConvertType() {
   dim3 threads(1024,1, 1);
 
   Kernels::ConvertType<<<blocks, threads>>>( output._dev_data, _dev_data, _width, _height, _input_size, _channels );
+  cudaErrorCheck( cudaPeekAtLastError() );
+  cudaErrorCheck( cudaDeviceSynchronize() );
+
+  return output;
+}
+
+
+template <typename dtype>
+void Tensor<dtype>::Pad(uint32_t pad_size, PadStrategy strat) {
+  /*
+  need to:
+    - update height and width
+    - maybe add some leeway so that each image is aligned to 32 byte boundary
+    - figure out how template specialisations take precedent
+  */
+  assert(pad_size <= 12);
+
+  // work out how much space we need for the new array
+  dtype* new_dev_data;
+
+  uint32_t new_image_size = (_height + 2*pad_size) * (_width + 2*pad_size); // * sizeof(dtype);
+  
+  // TODO: reintroduce this stuff, but it must be accounted for in all kernels
+  // force to 32 byte boundary
+  // if (new_image_size % 32 != 0) {
+  //   new_image_size += ( 32 - new_image_size % 32 );
+  // }
+
+  // allocate new space
+  cudaErrorCheck(cudaMalloc( (void**)&new_dev_data, _input_size * new_image_size * _channels * sizeof(dtype) ));
+
+  // launch kernel
+
+  /*
+  The intention here is to use the x blocks to index the different images, and the y blocks
+  to index each of the channels, but it hasn't worked  
+  */
+  dim3 blocks( _input_size, _channels, 1);
+  dim3 threads(_width, _height, 1);
+  uint32_t bytes = imageSize() * sizeof(dtype);
+
+  Kernels::Pad<dtype> <<<blocks, threads, bytes>>>( new_dev_data, _dev_data, _width, _height, pad_size, _input_size, imageSize(), new_image_size );
+  cudaErrorCheck( cudaPeekAtLastError() );
+  cudaErrorCheck( cudaDeviceSynchronize() );
+
+  // finally, update height and width
+  _width  += 2 * pad_size;
+  _height += 2 * pad_size;
+
+  cudaFree(_dev_data);
+  _dev_data = new_dev_data;
+}
+
+
+/*
+  Plan for now:
+  Load each of the three channels and write them into shared memory one
+  image at a time
+
+  For now, set the kernel to be 3x3 and the stride to be 1
+
+*/
+template <typename dtype>
+inline Tensor<dtype> Tensor<dtype>::Convolute() {
+  // put a 1 here since we apply 1 kernel for now
+  Tensor<dtype> output(_input_size, _width-2, _height-2, 1);
+
+  // kernel
+  int kernel_w = 3; int kernel_h = 3; int kernel_size = kernel_h * kernel_w;
+  dtype* kernel = new dtype[kernel_size];
+  // copy to device
+  dtype* dev_kernel; cudaMalloc((void**)&dev_kernel, kernel_size * sizeof(dtype));
+  cudaMemcpy((void*)dev_kernel, (void*)kernel, kernel_size*sizeof(dtype), cudaMemcpyHostToDevice);
+
+
+
+  delete[] kernel;
+  cudaFree(dev_kernel);
+  return output;
+}
+
+template <typename dtype>
+inline Tensor<dtype> Tensor<dtype>::ConvoluteSingleChannel() {
+  // put a 1 here since we apply 1 kernel for now - and I know what the output
+  // size will be a priori
+  Tensor<dtype> output(_input_size, _width-2, _height-2, 1);
+
+  // harcode the sizes here
+  dim3 blocks(128,1,1);
+  dim3 threads(8,8,1);
+
+  // launch
+  Kernels::ConvoluteSingleChannel<dtype> <<<blocks, threads>>>(
+    output._dev_data, this->_dev_data, _width, _height, output._width, output._height, 128
+  );
+
+  // sync
   cudaErrorCheck( cudaPeekAtLastError() );
   cudaErrorCheck( cudaDeviceSynchronize() );
 
