@@ -22,8 +22,8 @@ public:
   uint32_t _height;
   uint32_t _channels;
 
-  dtype* _host_data;
-  dtype* _dev_data;
+  dtype* _host_data = nullptr;
+  dtype* _dev_data = nullptr;
 
 public:
   Tensor() = delete;
@@ -32,15 +32,20 @@ public:
   void Pad(uint32_t pad_size, PadStrategy strat=PadStrategy::Zeros);
   void CopyToChannel(dtype* data);
 
+  bool operator==(const Tensor<dtype>& other);
+
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
 
   Tensor<dtype> Convolute(); // can mark that one const
   Tensor<dtype> ConvoluteSingleChannel(); // can mark that one const
 
+  void Clear();
+
   // helper functions
   inline uint32_t imageSize()   const { return _width * _height; }
   inline uint32_t channelSize() const { return _input_size * imageSize(); }
+  inline uint32_t totalSize() const { return _input_size * _width * _height * _channels; }
 };
 
 template <typename dtype>
@@ -55,9 +60,16 @@ inline Tensor<dtype>::Tensor(uint32_t input_size, uint32_t width, uint32_t heigh
 template <typename dtype>
 inline Tensor<dtype>::~Tensor()
 {
-  std::cout << "Destroying Tensor at " << std::hex << (void*)this << "\n";
-  cudaFree(_dev_data);
+  // std::cout << "Destroying Tensor at " << std::hex << (void*)this << "\n";
+  // cudaFree(_dev_data);
 }
+
+template <typename dtype>
+inline void Tensor<dtype>::Clear() {
+  if(_dev_data) cudaFree(_dev_data);
+  if(_host_data) delete[] _host_data;
+}
+
 
 template <typename dtype>
 // TODO: this blindly fetches the next lot of data with no bounds checking

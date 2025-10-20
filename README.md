@@ -45,3 +45,9 @@ Look into using constant memory for the kernels
 # Debugging
 
 use `set cuda break_on_launch application` to always get a breakpoint in the cuda kernel
+
+
+# TESTING
+
+Try and get the convolution working with the data imported from torch. Use a variety of block
+sizes to make sure the logic is correct (and is resilient to handling different images)

@@ -58,11 +58,17 @@ __global__ void Convolute(dtype* dst_tensor, dtype* src_tensor, dtype* kernel,
   }
 }
 
+/*
+  How are we going to get the multiple kernels in?
+  Output needs to be some kind of array.
 
+  For now, we write to shared memory
+*/
 template <typename dtype>
-__global__ void ConvoluteSingleChannel(dtype* dst_tensor, dtype* src_tensor, uint32_t width_in, uint32_t height_in, uint32_t width_out, uint32_t height_out, uint32_t num_images) {
+__global__ void ConvoluteSingleChannel(dtype* dst_tensor, dtype* src_tensor, dtype* kernels,
+  uint32_t width_in, uint32_t height_in, uint32_t width_out,
+  uint32_t height_out, uint32_t num_images, uint32_t num_kernels, uint32_t k_w, uint32_t k_h) {
   // this will definitely need padding
-  dtype kernel[3][3] = {0, 1, 0, 1, -4, 1, 0, 1, 0};
 
   uint32_t image_size_in  = width_in  * height_in;
   uint32_t image_size_out = width_out * height_out;
@@ -76,19 +82,21 @@ __global__ void ConvoluteSingleChannel(dtype* dst_tensor, dtype* src_tensor, uin
   dtype* image_base_src = src_tensor + bid_x * image_size_in;
   dtype* image_base_dst = dst_tensor + bid_x * image_size_out;
 
+  // TODO: MULTIPLE KERNELS
   if (tid_x < width_out and tid_y < height_out) {
     dtype output = 0;
-    for (int i=0; i<3; i++) {
-      for (int j=0; j<3; j++) {
-        output += kernel[i][j] * image_base_src[ (tid_y + i) * width_in + tid_x + j ];
+
+    // doing this loop the other way round can be unrolled more effectively
+    for (int i=0; i<k_h; i++) {
+      for (int j=0; j<k_w; j++) {
+        output += kernels[i*k_w + j] * image_base_src[ (tid_y + i) * width_in + tid_x + j ];
       }
     }
     image_base_dst[tid_y*width_out + tid_x] = output;
   }
-
   __syncthreads();
 
-  if (bid_x==3 and bid_y==0 and tid_x == 0 and tid_y == 0) {
+  if (bid_x==0 and bid_y==0 and tid_x == 0 and tid_y == 0) {
     for (int i=0; i<height_out; i++) {
       for (int j=0; j<width_out; j++) {
         printf("%f ", image_base_dst[i*width_out+j]);
@@ -98,10 +106,6 @@ __global__ void ConvoluteSingleChannel(dtype* dst_tensor, dtype* src_tensor, uin
   }
 }
 
-} // namespace Kernels
-
-
-// copied stuff from the dtype implementation
 
 template <typename dtype>
 __global__ void Kernels::Pad<dtype>(dtype* dst, dtype* src, uint32_t width, uint32_t height, uint32_t pad_size, uint32_t num_images, uint32_t old_image_size, uint32_t new_image_size) {
@@ -142,3 +146,5 @@ __global__ void Kernels::Pad<dtype>(dtype* dst, dtype* src, uint32_t width, uint
   dtype* first_row = image_base_dst + pad_size * new_image_width;
   first_row[ tid_y * new_image_width + tid_x + pad_size ] = image_buffer[ tid_y * width + tid_x ];
 }
+
+} // namespace Kernels

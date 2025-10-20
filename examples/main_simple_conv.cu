@@ -1,33 +1,34 @@
-#include "Tensor.cuh"
+#include "Tensor.h"
+#include "Kernel.h"
+#include "KernelTest.h"
+
+
 #include <iostream>
 
 int main() {
-  float array[36] = 
-  {
-    5, 0, 8, 7, 8, 1,
-    1, 9, 5, 0, 7, 7,
-    6, 0, 2, 4, 6, 6,
-    9, 7, 6, 6, 8, 4,
-    8, 3, 8, 5, 1, 3,
-    7, 2, 7, 0, 1, 0
-  };
 
-  float* long_array = new float[36 * 128];
+  Kernel2D<float> k(3,6,5);
+  k.CopyToChannel(kernel.get());
 
-  for (int i=0; i<128; i++) {
-    for (int j=0; j<36; j++) {
-      long_array[i*36 + j] = array[j];
-    }
-  }
+  Tensor<float> input(8, 32,32,3);
+  // Tensor<float> output(8, 32,32,6);
+  Tensor<float> correct_output(8, 28,28,6);
 
-  Tensor<float> t(128,6,6,1);
+  input.CopyToChannel(input_tensor.get());
+  correct_output.CopyToChannel(output_tensor.get());
 
-  t.CopyToChannel(long_array);
-  t.Pad(1);
+  Tensor<float> output = k(input);
 
-  t.ConvoluteSingleChannel();
+  bool b = ( output == correct_output );
 
-  delete long_array;
+  std::cout << "they are the same? " << std::boolalpha << b << "\n";
+
+  k.Clear();
+  input.Clear();
+  correct_output.Clear();
+  output.Clear();
+
   return 0;
 }
 
+ 

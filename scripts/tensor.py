@@ -1,0 +1,21 @@
+import torch
+
+torch.manual_seed(0)
+
+def main():
+
+  convolution = torch.nn.Conv2d(3,6,5,bias=False)
+  print(f"Kernel. Shape {convolution.weight.shape}, Total size {len(convolution.weight.flatten().tolist())}")
+  print( convolution.weight.flatten().tolist() )
+
+  # 8 images, 3 channels, 32 * 32
+  x = torch.randn([8,3,32,32])
+  print(f"\ninput tensor. Shape{x.shape}, Total size {len(x.flatten().tolist())}")
+  print( x.flatten().tolist() )
+
+  convolved = convolution(x)
+  print(f"\noutput tensor. Shape{convolved.shape}, Total size {len(convolved.flatten().tolist())}")
+  print( convolved.flatten().tolist() )
+
+if __name__ == "__main__":
+  main()
