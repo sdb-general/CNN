@@ -17,5 +17,12 @@ def main():
   print(f"\noutput tensor. Shape{convolved.shape}, Total size {len(convolved.flatten().tolist())}")
   print( convolved.flatten().tolist() )
 
+  maxpool = torch.nn.MaxPool2d(2,2)
+  maxpooled = maxpool(convolved)
+  print(f"\nmaxpooled tensor. Shape{maxpooled.shape}, Total size {len(maxpooled.flatten().tolist())}")
+  print( maxpooled.flatten().tolist() )
+
+
+
 if __name__ == "__main__":
   main()

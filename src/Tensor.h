@@ -39,6 +39,7 @@ public:
 
   Tensor<dtype> Convolute(); // can mark that one const
   Tensor<dtype> ConvoluteSingleChannel(); // can mark that one const
+  Tensor<dtype> Pool(); // can mark that one const
 
   void Clear();
 
