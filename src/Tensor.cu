@@ -1,5 +1,4 @@
 #include "Tensor.h"
-#include "Tensor.cuh"
 
 static __global__ void Compare(float* a, float* b, bool* output, int total_size) {
   __shared__ bool array[1024];
@@ -9,10 +8,9 @@ static __global__ void Compare(float* a, float* b, bool* output, int total_size)
   int global_id = blockDim.x * blockIdx.x + threadIdx.x;
 
   if ( global_id < total_size )
-
     array[ tid_x ] = (abs( a[global_id] - b[global_id] ) < 1e-3);
   else
-    array[ tid_x ] = true;
+    array[ tid_x ] = true; // default to true (this is for threads beyond the end of the array)
 
   __syncthreads();
 
@@ -58,3 +56,13 @@ bool Tensor<float>::operator==(const Tensor<float>& other) {
 
   return output;
 }
+
+
+__global__ void PrintKernel(float* data) {
+  if (true) {}
+}
+
+template<>
+void Tensor<float>::Print() const {
+  PrintKernel<<<1,1>>>(_dev_data);
+};

@@ -1,5 +1,6 @@
 #include "Tensor.h"
 #include "Convolution.h"
+#include "Linear.h"
 #include "KernelTest.h"
 
 
@@ -19,9 +20,18 @@ int main() {
   correct_maxpool.CopyToChannel(maxpooled.get());
 
   Tensor<float> output = k(input);
-  Tensor<float> maxPooled = MaxPool2D(output);
+  Tensor<float> maxPooled  = MaxPool2D(output);
+  Tensor<float> maxPooled2 = MaxPool2D(maxPooled);
 
-  bool b = ( maxPooled == correct_maxpool );
+  // linear trafo
+  Linear2D<float> linearTransform( maxPooled2._width*maxPooled2._height*maxPooled2._channels, 150 );
+  linearTransform.CopyToChannel(linear.get());
+  auto final_output = linearTransform(maxPooled2);
+
+  Tensor<float> correct_final_output(8, 150, 1, 1);
+  correct_final_output.CopyToChannel(linearOutput.get());
+
+  bool b = ( final_output == correct_final_output );
   std::cout << "they are the same? " << std::boolalpha << b << "\n";
 
 
@@ -30,6 +40,8 @@ int main() {
   correct_output.Clear();
   output.Clear();
   maxPooled.Clear();
+  maxPooled2.Clear();
+  correct_final_output.Clear();
 
   return 0;
 }

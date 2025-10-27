@@ -1,5 +1,5 @@
 #include "CIFARImage.h"
-#include "Tensor.cuh"
+// #include "Tensor.cuh"
 #include <iostream>
 
 /*
@@ -16,13 +16,13 @@ int main() {
   CIFAR::Image images(10000);
   bool success = CIFAR::ReadFromFile( (char*)"./cifar-10-binary/cifar-10-batches-bin/data_batch_1.bin", images );
 
-  Tensor<char> t(10000, 32, 32, 3);
+  // Tensor<char> t(10000, 32, 32, 3);
 
-  t.CopyToChannel(images.data);
+  // t.CopyToChannel(images.data);
 
-  t.Pad(2);
+  // t.Pad(2);
 
-  Tensor<float> t_float = t.ConvertType<float>();
+  // Tensor<float> t_float = t.ConvertType<float>();
 
   return 0;
 }

@@ -14,7 +14,7 @@ __global__ void
 Convolution2D(float* in_data, float* out_data, float* kernel, int in_channels, int out_channels, int in_width, int in_height, int out_width, int out_height, int kernel_size, bool with_relu) {
   // x blocks for subsequent images
   int bid_x = blockIdx.x; int tid_x = threadIdx.x;
-  int bid_y = blockIdx.y; int tid_y = threadIdx.y;
+  /*int bid_y = blockIdx.y;*/ int tid_y = threadIdx.y;
 
   float* src = in_data  + bid_x * in_channels  * in_width * in_height;  
   float* dst = out_data + bid_x * out_channels * out_width * out_height;
@@ -50,8 +50,8 @@ __global__ void
 MaxPool2D(float* in_data, float* out_data, int in_width, int in_height, int out_width, int out_height, int num_channels) {
   // x block for each image
   // y blocks for each channel
-  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
-  int bid_y = blockIdx.y; int tid_y = threadIdx.y;
+  /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
+  /*int bid_y = blockIdx.y;*/ int tid_y = threadIdx.y;
 
   // start of each image
   float* src = in_data + blockIdx.x * num_channels * in_width * in_height;
@@ -79,9 +79,9 @@ MaxPool2D(float* in_data, float* out_data, int in_width, int in_height, int out_
 
 template<>
 Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
-  Tensor<float> output(input._input_size, input._width-(_size-2)-_stride, input._height-(_size-2)-_stride, _out_channels);
+  Tensor<float> output(input._num_images, input._width-(_size-2)-_stride, input._height-(_size-2)-_stride, _out_channels);
 
-  dim3 blocks(input._input_size, 1, 1);
+  dim3 blocks(input._num_images, 1, 1);
   dim3 threads(32,32,1);
   Kernels::Convolution2D<<<blocks, threads>>>( input._dev_data, output._dev_data, this->_dev_data, input._channels, output._channels, input._width, input._height, output._width, output._height, _size, _with_relu );
   cudaDeviceSynchronize();
@@ -92,12 +92,13 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
 
 template<>
 Tensor<float> MaxPool2D(Tensor<float>& input) {
+  assert(input._width%2==0 and input._height%2==0);
   // if it's odd, the last one should just be 0
   // note we hardcode the stride, and fix the size to be exactly half of the one above
-  Tensor<float> output(input._input_size, input._width/2, input._height/2, input._channels);
+  Tensor<float> output(input._num_images, input._width/2, input._height/2, input._channels);
 
   // launch 1 x block per image, 1 y block per channel
-  dim3 blocks(input._input_size, input._channels, 1);
+  dim3 blocks(input._num_images, input._channels, 1);
   // hardcoding knowledge that the input is 28*28
   dim3 threads(16,16,1);
   Kernels::MaxPool2D<<<blocks, threads>>>(input._dev_data, output._dev_data, input._width, input._height, output._width, output._height, input._channels);

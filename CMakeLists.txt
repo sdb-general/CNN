@@ -56,7 +56,7 @@ set_target_properties(test_cifar.exe PROPERTIES
 )
 
 # Link the C++ and CUDA libraries
-target_link_libraries(test_cifar.exe PRIVATE src_cpu src_cuda)
+target_link_libraries(test_cifar.exe PRIVATE src_cpu src_cuda CUDA::cublas)
 
 # Include directories for the executable (optional if covered by linked libs)
 target_include_directories(test_cifar.exe PRIVATE
@@ -72,7 +72,7 @@ set_target_properties(test_simple_conv.exe PROPERTIES
 )
 
 # Link the C++ and CUDA libraries
-target_link_libraries(test_simple_conv.exe PRIVATE src_cpu src_cuda)
+target_link_libraries(test_simple_conv.exe PRIVATE src_cpu src_cuda CUDA::cublas)
 
 # Include directories for the executable (optional if covered by linked libs)
 target_include_directories(test_simple_conv.exe PRIVATE

@@ -5,11 +5,6 @@
 
 #include "Utils.h"
 
-namespace Kernels{
-  template <typename dtype>
-  __global__ void Pad(dtype* dst, dtype* src, uint32_t width, uint32_t height, uint32_t pad_size, uint32_t num_images, uint32_t old_image_size, uint32_t new_image_size);
-}; // namespace Kernels
-
 enum class PadStrategy {Zeros};
 
 // For now, minimal templating
@@ -17,7 +12,7 @@ template <typename dtype>
 class Tensor {
 public:
   // number of images
-  uint32_t _input_size;
+  uint32_t _num_images;
   uint32_t _width;
   uint32_t _height;
   uint32_t _channels;
@@ -41,21 +36,23 @@ public:
   Tensor<dtype> ConvoluteSingleChannel(); // can mark that one const
   Tensor<dtype> Pool(); // can mark that one const
 
+  void Print() const;
+
   void Clear();
 
   // helper functions
   inline uint32_t imageSize()   const { return _width * _height; }
-  inline uint32_t channelSize() const { return _input_size * imageSize(); }
-  inline uint32_t totalSize() const { return _input_size * _width * _height * _channels; }
+  inline uint32_t channelSize() const { return _num_images * imageSize(); } // this is wrong
+  inline uint32_t totalSize()   const { return _num_images * _width * _height * _channels; }
 };
 
 template <typename dtype>
 inline Tensor<dtype>::Tensor(uint32_t input_size, uint32_t width, uint32_t height, uint32_t channels)
-  : _input_size(input_size), _width(width), _height(height), _channels(channels)
+  : _num_images(input_size), _width(width), _height(height), _channels(channels)
 {
   std::cout << "Constructing Tensor at " << std::hex << (void*)this << "\n";
   // allocate enough space for all of them
-  cudaErrorCheck( cudaMalloc((void**)&_dev_data, _input_size * _width * _height * _channels * sizeof(dtype)) );
+  cudaErrorCheck( cudaMalloc((void**)&_dev_data, _num_images * _width * _height * _channels * sizeof(dtype)) );
 }
 
 template <typename dtype>
@@ -69,6 +66,7 @@ template <typename dtype>
 inline void Tensor<dtype>::Clear() {
   if(_dev_data) cudaFree(_dev_data);
   if(_host_data) delete[] _host_data;
+  std::cout << "Clearing Tensor at " << std::hex << (void*)this << "\n";
 }
 
 
