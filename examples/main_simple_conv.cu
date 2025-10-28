@@ -1,47 +1,48 @@
 #include "Tensor.h"
 #include "Convolution.h"
 #include "Linear.h"
+#include "ReLU.h"
 #include "KernelTest.h"
-
 
 #include <iostream>
 
 int main() {
+  Convolution2D<float> k1(3,6,5, true);
+  k1.CopyToChannel(conv1.get());
 
-  Convolution2D<float> k(3,6,5, false);
-  k.CopyToChannel(kernel.get());
+  Convolution2D<float> k2(6,16,5, true);
+  k2.CopyToChannel(conv2.get());
 
   Tensor<float> input(8, 32,32,3);
-  Tensor<float> correct_output(8, 28,28,6);
-  Tensor<float> correct_maxpool(8,14,14,6);
-
   input.CopyToChannel(input_tensor.get());
+
+  // bigger number first
+  Linear2D<float> linear1(400, 120);
+  linear1.CopyToChannel(fc1.get());
+
+  Linear2D<float> linear2(120, 84);
+  linear2.CopyToChannel(fc2.get());
+
+  Tensor<float> correct_output(8, 84,1,1);
   correct_output.CopyToChannel(output_tensor.get());
-  correct_maxpool.CopyToChannel(maxpooled.get());
 
-  Tensor<float> output = k(input);
-  Tensor<float> maxPooled  = MaxPool2D(output);
-  Tensor<float> maxPooled2 = MaxPool2D(maxPooled);
+  Tensor<float> output = k1(input);
+  output = MaxPool2D(output);
+  output = k2(output);
+  output = MaxPool2D(output);
+  output = linear1(output);
+  ReLU(output);
+  output = linear2(output);
 
-  // linear trafo
-  Linear2D<float> linearTransform( maxPooled2._width*maxPooled2._height*maxPooled2._channels, 150 );
-  linearTransform.CopyToChannel(linear.get());
-  auto final_output = linearTransform(maxPooled2);
-
-  Tensor<float> correct_final_output(8, 150, 1, 1);
-  correct_final_output.CopyToChannel(linearOutput.get());
-
-  bool b = ( final_output == correct_final_output );
+  bool b = ( output == correct_output );
   std::cout << "they are the same? " << std::boolalpha << b << "\n";
 
-
-  k.Clear();
+  k1.Clear();
   input.Clear();
+  linear1.Clear();
+  linear2.Clear();
   correct_output.Clear();
   output.Clear();
-  maxPooled.Clear();
-  maxPooled2.Clear();
-  correct_final_output.Clear();
 
   return 0;
 }

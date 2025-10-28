@@ -24,21 +24,18 @@ public:
   Tensor() = delete;
   Tensor(uint32_t input_size, uint32_t width, uint32_t height, uint32_t channels);
   ~Tensor();
-  void Pad(uint32_t pad_size, PadStrategy strat=PadStrategy::Zeros);
-  void CopyToChannel(dtype* data);
+  Tensor(Tensor<dtype>&&) = default;
+  Tensor<dtype>& operator=(Tensor<dtype>&& other);
 
   bool operator==(const Tensor<dtype>& other);
+  
+  void Clear();
+  void CopyToChannel(dtype* data);
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
 
-  Tensor<dtype> Convolute(); // can mark that one const
-  Tensor<dtype> ConvoluteSingleChannel(); // can mark that one const
-  Tensor<dtype> Pool(); // can mark that one const
-
   void Print() const;
-
-  void Clear();
 
   // helper functions
   inline uint32_t imageSize()   const { return _width * _height; }
@@ -55,6 +52,21 @@ inline Tensor<dtype>::Tensor(uint32_t input_size, uint32_t width, uint32_t heigh
   cudaErrorCheck( cudaMalloc((void**)&_dev_data, _num_images * _width * _height * _channels * sizeof(dtype)) );
 }
 
+// TODO: add the clear call to a queue for later
+template <typename dtype>
+inline Tensor<dtype>& Tensor<dtype>::operator=(Tensor<dtype>&& other) {
+  std::cout << "Calling move assignment\n";
+  Clear(); // empty out the data we hold if necessary
+  _num_images = other._num_images;
+  _width      = other._width;
+  _height     = other._height;
+  _channels   = other._channels;
+  _host_data  = other._host_data;
+  _dev_data   = other._dev_data;
+  return *this;
+}
+
+
 template <typename dtype>
 inline Tensor<dtype>::~Tensor()
 {
@@ -66,7 +78,7 @@ template <typename dtype>
 inline void Tensor<dtype>::Clear() {
   if(_dev_data) cudaFree(_dev_data);
   if(_host_data) delete[] _host_data;
-  std::cout << "Clearing Tensor at " << std::hex << (void*)this << "\n";
+  // std::cout << "Clearing Tensor at " << std::hex << (void*)this << "\n";
 }
 
 
