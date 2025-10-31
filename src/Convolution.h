@@ -6,7 +6,6 @@ struct Tensor;
 
 template <typename dtype>
 struct Convolution2D {
-  // hold on the stack, copy the whole thing to device when 
   const int _in_channels;
   const int _out_channels;
   const int _size;
@@ -15,25 +14,34 @@ struct Convolution2D {
   dtype* _host_data;
   bool   _with_relu;
 
-  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true);
+  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1);
   Convolution2D() = delete;
-  Convolution2D(const Convolution2D&);
+  Convolution2D(const Convolution2D&) = default;
   Convolution2D(Convolution2D&&) = default;
   
   Convolution2D& operator=(const Convolution2D&) = delete;
   Convolution2D& operator=(Convolution2D&&) = default;
 
-  Tensor<dtype> operator()( const Tensor<dtype>& );
+  // Returns reference to the output
+  Tensor<dtype>& operator()( const Tensor<dtype>& in, Tensor<dtype>& out );
+  // Returns freshly created one
+  Tensor<dtype>  operator()( const Tensor<dtype>& in );
 
   void CopyToChannel(dtype* data);
   void Clear();
 
   inline size_t total_size() const {return _in_channels * _out_channels * _size * _size;}
+
+  inline dtype* __host__ __device__ kernelStart(size_t index) const
+    { return _dev_data + index * _in_channels * _size * _size; }
+
+  inline dtype* __host__ __device__ filterStart(size_t kernel_index, size_t channel_index) const
+    { return kernelStart(kernel_index) + channel_index*_size*_size; }
 };
 
 template <typename dtype>
-inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu)
-  : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu)
+inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu, int stride)
+  : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu), _stride(stride)
 {
   cudaMalloc((void**)&_dev_data, total_size() * sizeof(dtype));
   _host_data = new dtype[total_size()];

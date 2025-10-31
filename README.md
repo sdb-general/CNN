@@ -1,10 +1,5 @@
 We need to design:
 
-  - A tensor class
-  - Convolutional layers
-  - Pooling layers
-  - Fully connected layers
-
 We will first target the CIFAR10 dataset (downloaded already), which are stored
 (https://www.cs.toronto.edu/~kriz/cifar.html) as 1 byte for the label, then
 1024 bytes for each subsequent channel.
@@ -51,3 +46,7 @@ use `set cuda break_on_launch application` to always get a breakpoint in the cud
 
 Try and get the convolution working with the data imported from torch. Use a variety of block
 sizes to make sure the logic is correct (and is resilient to handling different images)
+
+# NEXT FEATURES
+  - adding in bias
+  - adding in training

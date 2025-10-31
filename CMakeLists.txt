@@ -49,6 +49,7 @@ target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Add example executable
 add_executable(test_cifar.exe examples/main_cifar.cu)
 add_executable(test_simple_conv.exe examples/main_simple_conv.cu)
+add_executable(test_simple_conv_with_stride.exe examples/main_simple_conv_with_stride.cu)
 
 # Set output directory to ${CMAKE_BINARY_DIR}/examples
 set_target_properties(test_cifar.exe PROPERTIES
@@ -71,11 +72,22 @@ set_target_properties(test_simple_conv.exe PROPERTIES
   RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples
 )
 
+set_target_properties(test_simple_conv_with_stride.exe PROPERTIES
+  RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/examples
+)
+
 # Link the C++ and CUDA libraries
 target_link_libraries(test_simple_conv.exe PRIVATE src_cpu src_cuda CUDA::cublas)
+target_link_libraries(test_simple_conv_with_stride.exe PRIVATE src_cpu src_cuda CUDA::cublas)
 
 # Include directories for the executable (optional if covered by linked libs)
 target_include_directories(test_simple_conv.exe PRIVATE
+  ${CMAKE_CURRENT_SOURCE_DIR}
+  ${CMAKE_CURRENT_SOURCE_DIR}/src
+  ${CUDAToolkit_INCLUDE_DIRS}
+)
+
+target_include_directories(test_simple_conv_with_stride.exe PRIVATE
   ${CMAKE_CURRENT_SOURCE_DIR}
   ${CMAKE_CURRENT_SOURCE_DIR}/src
   ${CUDAToolkit_INCLUDE_DIRS}
