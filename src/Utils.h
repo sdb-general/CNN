@@ -16,6 +16,11 @@ uint32_t PadToBoundary(uint32_t array_size, uint32_t desired_boundary) {
   return 0;
 }
 
+
+// fills a given array with randoms between -1 and 1
+void RandomFill(float* device_array, int size, int seed=0);
+
+
 #define cudaErrorCheck(ans) { checkCudaError((ans), __FILE__, __LINE__); }
 
 // TODO: define a macro for debug, make this function a nullopt if it's not defined
