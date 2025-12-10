@@ -1,4 +1,5 @@
 #pragma once
+#include "Utils.h"
 
 // forward declaration
 template <typename dtype>
@@ -21,17 +22,20 @@ struct Linear2D{
   Linear2D& operator=(const Linear2D&&) = delete;
 
   Tensor<dtype> operator()( const Tensor<dtype>& );
-  void CopyToChannel(dtype* data);
+  void CopyToDevice(dtype* data);
   void Clear();
+  void RandomFill();
 
-  inline size_t total_size() const { return _in_size*_out_size; }
+  Tensor<dtype> Backward(const Tensor<dtype>& input, const Tensor<dtype>& output_deriv);
+
+  inline size_t totalSize() const { return _in_size*_out_size; }
 };
 
 template <typename dtype>
 inline Linear2D<dtype>::Linear2D(int in_size, int out_size, bool with_relu)
   : _in_size(in_size), _out_size(out_size), _with_relu(with_relu)
 {
-  cudaMalloc((void**)&_dev_data, total_size() * sizeof(dtype));
+  _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
 }
 
 template <typename dtype>
@@ -40,7 +44,7 @@ inline void Linear2D<dtype>::Clear() {
 }
 
 template <typename dtype>
-inline void Linear2D<dtype>::CopyToChannel(dtype* src_data) {
-  cudaMemcpy((void*)_dev_data, (void*)src_data, total_size()*sizeof(dtype), cudaMemcpyHostToDevice);
+inline void Linear2D<dtype>::CopyToDevice(dtype* src_data) {
+  cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
 }
 

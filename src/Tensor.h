@@ -5,18 +5,15 @@
 
 #include "Utils.h"
 
-enum class PadStrategy {Zeros};
-
-// For now, minimal templating
 template <typename dtype>
 class Tensor {
 public:
   // number of images
-  uint32_t _num_images;
-  uint32_t _width;
-  uint32_t _height;
-  uint32_t _channels;
-  int      _batch_size = -1;
+  int _num_images;
+  int _width;
+  int _height;
+  int _channels;
+  int _batch_size = -1;
 
   dtype* _host_data = nullptr;
   dtype* _dev_data = nullptr;
@@ -24,8 +21,8 @@ public:
 public:
   Tensor() = delete;
   Tensor(const Tensor<dtype>& other) = default;
-  Tensor(uint32_t num_images, uint32_t width, uint32_t height, uint32_t channels, bool alloc=true);
-  ~Tensor();
+  Tensor(int num_images, int width, int height, int channels, bool alloc=true);
+  __host__ __device__ ~Tensor() {}
   Tensor(Tensor<dtype>&&) = default;
   Tensor<dtype>& operator=(Tensor<dtype>&& other);
   Tensor<dtype>& operator=(const Tensor<dtype>& other) = delete;
@@ -33,7 +30,7 @@ public:
   bool operator==(const Tensor<dtype>& other);
   
   void Clear();
-  void CopyToChannel(dtype* data);
+  void CopyToDevice(dtype* data);
   void CopyToHost();
 
   template <typename TargetType>
@@ -41,7 +38,11 @@ public:
 
   void Print() const;
 
-  Tensor<dtype> GetMiniBatch(uint32_t batch_id);
+  Tensor<dtype> GetMiniBatch(int batch_id);
+  int GetNumMiniBatches() const { return (_num_images) / _batch_size; }
+
+  Tensor<dtype> Like() const;
+  void Resize(int rows, int cols, int channels);
 
   // helper functions
   inline size_t __host__ __device__ imageSize()   const { return _width * _height; }
@@ -57,11 +58,11 @@ public:
 };
 
 template <typename dtype>
-inline Tensor<dtype>::Tensor(uint32_t num_images, uint32_t width, uint32_t height, uint32_t channels, bool alloc)
+inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc)
   : _num_images(num_images), _width(width), _height(height), _channels(channels)
 {
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
-  std::cout << "Constructing Tensor at " << std::hex << (void*)this << "\n";
+  std::cout << "Constructing Tensor at " << std::hex << (void*)this << std::dec << "\n";
   // allocate enough space for all of them
   if (alloc)
     cudaErrorCheck( cudaMalloc((void**)&_dev_data, totalSize() * sizeof(dtype)) );
@@ -83,12 +84,10 @@ inline Tensor<dtype>& Tensor<dtype>::operator=(Tensor<dtype>&& other) {
 }
 
 
-template <typename dtype>
-inline Tensor<dtype>::~Tensor()
-{
-  // std::cout << "Destroying Tensor at " << std::hex << (void*)this << "\n";
-  // cudaFree(_dev_data);
-}
+// template <typename dtype>
+// inline Tensor<dtype>::~Tensor()
+// {
+// }
 
 template <typename dtype>
 inline void Tensor<dtype>::Clear() {
@@ -105,7 +104,7 @@ inline void Tensor<dtype>::Clear() {
 
 template <typename dtype>
 // TODO: this blindly fetches the next lot of data with no bounds checking
-inline void Tensor<dtype>::CopyToChannel(dtype* src_data) {
+inline void Tensor<dtype>::CopyToDevice(dtype* src_data) {
   cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
 }
 
@@ -128,12 +127,25 @@ inline void Tensor<dtype>::CopyToHost() {
 
 */
 template <typename dtype>
-inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(uint32_t batch_id) {
+inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(int batch_id) {
   // second assert is wrong
   assert(_batch_size>0 and ((int)_num_images) / _batch_size > batch_id);
   // no sub-batching
   Tensor<dtype> output(_batch_size, _width, _height, _channels, false);
-  // output.CopyToChannel( _dev_data + batch_id*channelSize() );
+  // output.CopyToDevice( _dev_data + batch_id*channelSize() );
   output._dev_data = _dev_data + batch_id*channelSize();
   return output;
+}
+
+template <typename dtype>
+inline Tensor<dtype> Tensor<dtype>::Like() const {
+  return Tensor<dtype>(_num_images, _width, _height, _channels);
+}
+
+template <typename dtype>
+inline void Tensor<dtype>::Resize(int width, int height, int channels) {
+  assert(width*height*channels == channelSize());
+  _width  = width;
+  _height = height;
+  _channels = channels;
 }

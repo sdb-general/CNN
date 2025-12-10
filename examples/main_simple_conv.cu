@@ -8,23 +8,23 @@
 
 int main() {
   Convolution2D<float> k1(3,6,5, true);
-  k1.CopyToChannel(conv1.get());
+  k1.CopyToDevice(conv1.get());
 
   Convolution2D<float> k2(6,16,5, true);
-  k2.CopyToChannel(conv2.get());
+  k2.CopyToDevice(conv2.get());
 
   Tensor<float> input(8, 32,32,3);
-  input.CopyToChannel(input_tensor.get());
+  input.CopyToDevice(input_tensor.get());
 
   // bigger number first
   Linear2D<float> linear1(400, 120);
-  linear1.CopyToChannel(fc1.get());
+  linear1.CopyToDevice(fc1.get());
 
   Linear2D<float> linear2(120, 84);
-  linear2.CopyToChannel(fc2.get());
+  linear2.CopyToDevice(fc2.get());
 
   Tensor<float> correct_output(8, 84,1,1);
-  correct_output.CopyToChannel(output_tensor.get());
+  correct_output.CopyToDevice(output_tensor.get());
 
   Tensor<float> output = k1(input);
   output = MaxPool2D(output);

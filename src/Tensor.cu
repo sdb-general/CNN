@@ -39,10 +39,7 @@ bool Tensor<float>::operator==(const Tensor<float>& other) {
   bool* h_bool = new bool[num_blocks];
 
   // device version
-  bool* d_bool;
-
-  // standard allocation
-  cudaErrorCheck( cudaMalloc((void**)&d_bool, num_blocks*sizeof(bool)) );
+  bool* d_bool = Utils::GetDeviceArray<bool>(num_blocks);
 
   Compare<<<num_blocks,1024>>>( this->_dev_data, other._dev_data, d_bool, totalSize() );
 

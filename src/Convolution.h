@@ -1,5 +1,7 @@
 #pragma once
 
+#include "Utils.h"
+
 // forward declaration
 template <typename dtype>
 struct Tensor;
@@ -14,7 +16,7 @@ struct Convolution2D {
   dtype* _host_data;
   bool   _with_relu;
 
-  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1);
+  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true);
   Convolution2D() = delete;
   Convolution2D(const Convolution2D&) = default;
   Convolution2D(Convolution2D&&) = default;
@@ -27,10 +29,13 @@ struct Convolution2D {
   // Returns freshly created one
   Tensor<dtype>  operator()( const Tensor<dtype>& in );
 
-  void CopyToChannel(dtype* data);
+  void CopyToDevice(dtype* data);
+  void RandomFill();
   void Clear();
 
-  inline size_t total_size() const {return _in_channels * _out_channels * _size * _size;}
+  Tensor<dtype> Backward(Tensor<float> input, Tensor<float> output_deriv);
+
+  inline size_t totalSize() const {return _in_channels * _out_channels * _size * _size;}
 
   inline dtype* __host__ __device__ kernelStart(size_t index) const
     { return _dev_data + index * _in_channels * _size * _size; }
@@ -40,11 +45,13 @@ struct Convolution2D {
 };
 
 template <typename dtype>
-inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu, int stride)
+inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu, int stride, bool alloc)
   : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu), _stride(stride)
 {
-  cudaMalloc((void**)&_dev_data, total_size() * sizeof(dtype));
-  _host_data = new dtype[total_size()];
+  if(alloc) {
+    _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
+    _host_data = new dtype[totalSize()];
+  }
 }
 
 template <typename dtype>
@@ -54,8 +61,8 @@ inline void Convolution2D<dtype>::Clear() {
 }
 
 template <typename dtype>
-inline void Convolution2D<dtype>::CopyToChannel(dtype* src_data) {
-  cudaMemcpy((void*)_dev_data, (void*)src_data, total_size()*sizeof(dtype), cudaMemcpyHostToDevice);
+inline void Convolution2D<dtype>::CopyToDevice(dtype* src_data) {
+  cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
 }
 
 
@@ -65,3 +72,6 @@ inline void Convolution2D<dtype>::CopyToChannel(dtype* src_data) {
 
 template <typename dtype>
 Tensor<dtype> MaxPool2D(Tensor<dtype>&);
+
+template <typename dtype>
+Tensor<dtype> MaxPool2DLoss(Tensor<dtype>& input, Tensor<dtype>& out_loss);

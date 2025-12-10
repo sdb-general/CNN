@@ -1,6 +1,5 @@
 #pragma once
 #include <stdint.h>
-#include "Tensor.h"
 
 namespace CIFAR {
   enum class Label {airplane, automobile, bird, cat, deer, dog, frog, horse, ship, truck};
@@ -9,16 +8,20 @@ namespace CIFAR {
 } // namespace CIFAR
 
 struct CIFAR::Image {
-  Label*   label;
+  char*    label;
   char*    data;
-  uint32_t size;
+  float*   f_data = nullptr;
+  float*   f_labels = nullptr;
+  int _size;
 
-  Image(uint32_t size);
+  Image(int size);
   ~Image();
 
   Image(const Image&) = delete; // no copies
   Image& operator=(const Image&) = delete; // no copies
   Image(Image&& other);
   Image& operator=(Image&&);
+
+  void ConvertToFloat();
 };
 

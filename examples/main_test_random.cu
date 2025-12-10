@@ -4,7 +4,7 @@
 
 int main() {
   Tensor<float> ten(8, 9, 56, 5);
-  RandomFill( ten._dev_data, ten.totalSize(), 1 );
+  Utils::RandomFill( ten._dev_data, ten.totalSize(), 1 );
   ten.CopyToHost();
 
   std::ostringstream output;
@@ -18,4 +18,6 @@ int main() {
   }
 
   std::cout << output.str();
+
+  ten.Clear();
 }

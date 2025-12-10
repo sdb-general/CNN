@@ -12,24 +12,9 @@ Number of input channels will be 3 for the CIFAR dataset (r,g,b).
 
 ## Activation map
 
-After the first convolutional layer, the image becomes abstracted to a feature map, i.e.
-activation map, with shape:
-
-(number of inputs) × (feature map height) × (feature map width) × (feature map channels)
-
-The sizes of these will be set by the size of the kernel and the stride.
-
-There are a number of things we also need to consider:
-  - padding
-
 
 # The Tensor class
 
-We are making some changes. We are ditching the per-channel arrays and instead going to store
-
-[r channel for image 0], [g channel for image 0], [b channel for image 0],
-[r channel for image 1], [g channel for image 1], [b channel for image 1],
-...
 
 # Performance
 
@@ -50,3 +35,8 @@ sizes to make sure the logic is correct (and is resilient to handling different 
 # NEXT FEATURES
   - adding in bias
   - adding in training
+
+# Stuff to think about in the future
+  - when the images are large enough, we may have to move data between host and device
+      to prevent running out of device memory
+  - Do we gain performance by explicitly marking every tensor device array as `__restrict__`?

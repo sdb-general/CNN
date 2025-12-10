@@ -3,23 +3,24 @@
 #include <stdint.h>
 #include <iostream>
 #include <cassert>
+#include <cstring>
 
 #ifndef __CUDA_ARCH__
 #include <cuda.h>
 #include <cuda_runtime_api.h>
 #endif
 
+// forward declaration
+template <typename dtype>
+struct Tensor;
 
 template <typename dtype>
-uint32_t PadToBoundary(uint32_t array_size, uint32_t desired_boundary) {
+int PadToBoundary(int array_size, int desired_boundary) {
   assert(desired_boundary%4==0);
   return 0;
 }
 
-
-// fills a given array with randoms between -1 and 1
-void RandomFill(float* device_array, int size, int seed=0);
-
+// todo put the RandomFill in the Utils namespace
 
 #define cudaErrorCheck(ans) { checkCudaError((ans), __FILE__, __LINE__); }
 
@@ -31,4 +32,54 @@ inline void checkCudaError( cudaError_t err, const char* file, int line) {
   }
   else
     printf("CudaSuccess at %s:%d\n", file, line);
+}
+
+namespace Utils {
+// fills a given array with randoms between -1 and 1
+void RandomFill(float* device_array, int size, int seed=0);
+
+void GetRemainingMemory();
+
+// wrapper for cudamalloc. callee owns the pointer (and must destroy it!)
+template<typename dtype>
+inline dtype* GetDeviceArray(size_t size) {
+  dtype* dev_array;
+  cudaErrorCheck(cudaMalloc( (void**)&dev_array, size*sizeof(dtype) ));
+  return dev_array;
+}
+
+template<typename dtype>
+inline void CopyToHost(dtype* dst, dtype* src, size_t size) {
+  cudaMemcpy((void*)dst, (void*)src, size*sizeof(dtype), cudaMemcpyDeviceToHost);
+}
+
+template<typename dtype>
+inline void CopyToDev(dtype* dst, dtype* src, size_t size) {
+  cudaMemcpy((void*)dst, (void*)src, size*sizeof(dtype), cudaMemcpyHostToDevice);
+}
+
+template <typename dtype>
+Tensor<dtype> ReduceOverBatch(Tensor<dtype>& input);
+
+// Invoke lambda on device
+template <typename Callable>
+__global__ void LambdaKernel1D(Callable c, size_t max) {
+  // hide blockIdx from the host compiler
+  #ifdef __CUDA_ARCH__
+  int idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx < max)
+    c(idx);
+  #endif
+}
+
+template <typename Callable>
+void LambdaKernel1DWrapper(Callable c, size_t max) {
+  // Hide this stuff from the host compiler
+  #ifdef __CUDA_ARCH__
+  dim3 blocks(1 + max / 1024,1,1);
+  dim3 threads(1024,1,1);
+  LambdaKernel1D<<<blocks, threads>>>(c, max); cudaDeviceSynchronize();
+  #endif
+}
+
 }

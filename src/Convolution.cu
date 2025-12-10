@@ -81,6 +81,7 @@ MaxPool2D(Tensor<float> input, Tensor<float> output) {
 
     for (int i=0; i<2; i++) {
       for (int j=0; j<2; j++) {
+        // stride is baked in here with the *2 factor
         int in_x = tid_x*2 + j;
         int in_y = tid_y*2 + i;
 
@@ -95,6 +96,42 @@ MaxPool2D(Tensor<float> input, Tensor<float> output) {
     channel_start_dst[tid_y*output._width + tid_x] = lMax;
   }
 }
+
+
+__global__ void
+MaxPool2DLoss(Tensor<float> original_input, Tensor<float> output_losses, Tensor<float> pass_back) {
+  // x block for each image
+  // y blocks for each channel
+  /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
+  /*int bid_y = blockIdx.y;*/ int tid_y = threadIdx.y;
+
+  // start of each channel
+  float* original_input_ptr = original_input.channelStart(blockIdx.x, blockIdx.y);
+  float* output_losses_ptr  = output_losses.channelStart(blockIdx.x, blockIdx.y);
+  float* pass_back_ptr      = pass_back.channelStart(blockIdx.x, blockIdx.y);
+
+  if ( tid_x < output_losses._width && tid_y < output_losses._height ) {
+    float lMax = -9e99;
+    int l_i_max = -1;
+    int l_j_max = -1;
+
+
+    // scan the original input for the argmax within the window
+    for (int i=0; i<2; i++) {
+      for (int j=0; j<2; j++) {
+        int in_x = tid_x*2 + j;
+        int in_y = tid_y*2 + i;
+
+        float val  = original_input_ptr[ in_y * original_input._width + in_x ];
+        lMax = max( lMax, val );
+        if (val == lMax) { l_i_max = in_x; l_j_max = in_y; }
+      }
+    }
+
+    pass_back_ptr[ l_j_max*pass_back._width + l_i_max ] = output_losses_ptr[tid_y*output_losses._width + tid_x];
+  }
+}
+
 } // namespace Kernels
 
 
@@ -125,6 +162,10 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
   return output;
 }
 
+template<>
+void Convolution2D<float>::RandomFill() {
+  Utils::RandomFill(_dev_data, totalSize());
+}
 
 template<>
 Tensor<float> MaxPool2D(Tensor<float>& input) {
@@ -146,3 +187,47 @@ Tensor<float> MaxPool2D(Tensor<float>& input) {
   cudaDeviceSynchronize();
   return output;
 }
+
+
+template<>
+Tensor<float> MaxPool2DLoss(Tensor<float>& input, Tensor<float>& out_loss) {
+}
+
+
+template<>
+Tensor<float> Convolution2D<float>::Backward(Tensor<float> input, Tensor<float> output_deriv) {
+  // first, let's make sure that the loss tensor can be resized correctly
+  assert(input._num_images == output_deriv._num_images);
+  assert(input._channels == _in_channels);
+
+  // copied from the forward pass
+  int out_width  = 1 + ( input._width  -  ( _size-1 ) - 1 ) / _stride;
+  int out_height = 1 + ( input._height -  ( _size-1 ) - 1 ) / _stride;
+  output_deriv.Resize( out_width, out_height, _out_channels );
+  assert(output_deriv._channels == _out_channels); // shouldn't catch here
+
+  // we need a tensor for updating the filters
+  Tensor<float> filter_derivs(input._num_images, _size, _size, _out_channels);
+
+  // next we need to reimagine the output_deriv as a convolution to be applied to our input.
+  // this will create something of the correct shape, which we can thrn perform a 
+  // reduction over as we update the filters.
+  Convolution2D conv_deriv(_in_channels, _out_channels, output_deriv._width, false, 1, false);
+
+  // one image at a time
+  Tensor<float> input_image(1, input._width, input._height, input._channels, false);
+  // Tensor<float> output_image(1, output_deriv._width, output_deriv._height, output_deriv._channels, false);
+  Tensor<float> filter_image(1, _size, _size, _out_channels, false);
+
+  for (int im=0; im<output_deriv._num_images; im++) {
+    conv_deriv._dev_data = output_deriv.imageStart(im);
+    
+    // one image at a time. Only because we haven't written support for
+    // multiple images in the convolution part, and I wanna reuse that
+    input_image._dev_data  = input.imageStart(im);
+    filter_image._dev_data = filter_derivs.imageStart(im);
+
+    conv_deriv(input, filter_image);
+  }
+}
+
