@@ -9,8 +9,12 @@ template <typename dtype>
 struct Linear2D{
   const int _in_size;  // cols
   const int _out_size; // rows
+  const int _in_padding;
+  const int _out_padding;
   const bool _with_relu;
   dtype* _dev_data;
+
+  bool _fast_matvec = false;
 
   // one normal constructor and delete the rest
   Linear2D(int in_size, int out_size, bool with_relu=true);
@@ -21,7 +25,10 @@ struct Linear2D{
   Linear2D& operator=(const Linear2D&)  = delete;
   Linear2D& operator=(const Linear2D&&) = delete;
 
-  Tensor<dtype> operator()( const Tensor<dtype>& );
+  Tensor<dtype>  operator()( const Tensor<dtype>& );
+  Tensor<dtype>& operator()( const Tensor<dtype>&, Tensor<dtype>& );
+  Tensor<dtype> FastMatVec( const Tensor<dtype>& );
+  Tensor<dtype>& FastMatVec( const Tensor<dtype>&, Tensor<dtype>& );
   void CopyToDevice(dtype* data);
   void Clear();
   void RandomFill();
@@ -31,13 +38,15 @@ struct Linear2D{
   Tensor<dtype> Backward(const Tensor<dtype>& input, const Tensor<dtype>& output_deriv, Tensor<dtype>& gradient);
 
   inline size_t totalSize() const { return _in_size*_out_size; }
+  inline size_t totalSizePadded() const { return _in_size*_out_size; }
 };
 
 template <typename dtype>
 inline Linear2D<dtype>::Linear2D(int in_size, int out_size, bool with_relu)
-  : _in_size(in_size), _out_size(out_size), _with_relu(with_relu)
+  : _in_size(in_size), _out_size(out_size), _with_relu(with_relu),
+    _in_padding(PadToBoundary(in_size)), _out_padding(PadToBoundary(out_size))
 {
-  _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
+  _dev_data = Utils::GetDeviceArray<dtype>( totalSizePadded() );
 }
 
 template <typename dtype>

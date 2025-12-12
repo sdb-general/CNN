@@ -14,6 +14,11 @@ public:
   int _height;
   int _channels;
   int _batch_size = -1;
+  const bool _pad;
+  const int _width_padding;
+  const int _height_padding;
+
+  bool _fast_matvec;
 
   dtype* _host_data = nullptr;
   dtype* _dev_data = nullptr;
@@ -21,7 +26,7 @@ public:
 public:
   Tensor() = delete;
   Tensor(const Tensor<dtype>& other) = default;
-  Tensor(int num_images, int width, int height, int channels, bool alloc=true);
+  Tensor(int num_images, int width, int height, int channels, bool alloc=true, bool pad=false);
   __host__ __device__ ~Tensor() {}
   Tensor(Tensor<dtype>&&) = default;
   Tensor<dtype>& operator=(Tensor<dtype>&& other);
@@ -51,6 +56,7 @@ public:
   inline size_t __host__ __device__ imageSize()   const { return _width * _height; }
   inline size_t __host__ __device__ channelSize() const { return _channels * imageSize(); }
   inline size_t __host__ __device__ totalSize()   const { return _num_images * _width * _height * _channels; }
+  inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * (_width+_width_padding) * (_height+_height_padding) * _channels; }
 
   inline dtype* __host__ __device__
     imageStart(size_t index) const { return _dev_data + index * _channels * _width * _height; }
@@ -61,8 +67,9 @@ public:
 };
 
 template <typename dtype>
-inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc)
-  : _num_images(num_images), _width(width), _height(height), _channels(channels)
+inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad)
+  : _num_images(num_images), _width(width), _height(height), _channels(channels), _pad(pad),
+    _width_padding(PadToBoundary(width)), _height_padding(PadToBoundary(height))
 {
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
   #ifdef Debug

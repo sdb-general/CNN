@@ -14,10 +14,9 @@
 template <typename dtype>
 struct Tensor;
 
-template <typename dtype>
-int PadToBoundary(int array_size, int desired_boundary) {
-  assert(desired_boundary%4==0);
-  return 0;
+// just assume float/int for now
+inline size_t PadToBoundary(size_t array_size) {
+  return (array_size%32 == 0) ? array_size : array_size + (32-array_size%32);
 }
 
 // todo put the RandomFill in the Utils namespace

@@ -65,4 +65,4 @@ target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_subdirectory(examples)
-
+add_subdirectory(benchmarks)

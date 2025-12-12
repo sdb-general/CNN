@@ -4,15 +4,82 @@
 #include <cassert>
 #include <cublas_v2.h>
 
+namespace Kernels{
+
+// we have one matrix, but a lot of images. So each x block and y block should load the same "square"
+// in the matrix
+
+// i'm hardcoding 32 and 1024 in here for now
+__global__ void MatVec(const float* __restrict__ M, const float* __restrict__ v, float* __restrict__ y, int rows, int cols) {
+  // bid handles the up-down tile
+  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
+  // y block handles the image offset
+  int bid_y = blockIdx.y; int tid_y = threadIdx.y;
+
+  // two arrays for the shared stuff. We can see if it's faster without
+  // __shared__ float v_shared[32];
+  __shared__ float y_shared[1024];
+  y_shared[tid_y * 32 + tid_x] = 0.0f;
+  __syncthreads();
+
+  for (int tile=0; tile<cols/32; tile++) {
+    /*
+    Rationale. We have tiles of width 32. Each y-block handles a tile
+      32 rows below, hence the bid_y offset. Within each block, the subsequent
+      y threads handle subsequent rows. And finally, we need to move to the
+      right by 32 elements each tile
+    */
+    const float* M_start = M + bid_x*cols*32 + tid_y*cols + tile*32;
+    const float* v_start = v + bid_y*cols + tile*32;
+
+    y_shared[ tid_y*32+tid_x ] += M_start[tid_x] * v_start[tid_x];
+  }
+
+  __syncthreads();
+  // now perform reduction on each row of the y_shared
+  for (unsigned int s=16; s>0; s>>=1) {
+    if (tid_x<s) y_shared[tid_y*32+tid_x] += y_shared[tid_y*32+tid_x + s];
+    __syncthreads();
+  }
+
+  // we have accumulated into the left-most part of the shared memory bank, so
+  // these 32 accesses are serialised. Fix that one later
+
+  if (tid_y==0) {
+    y[ blockIdx.y*rows + blockIdx.x*32 + tid_x ] = y_shared[ tid_x*32 ];
+  }
+
+}
+
+}
+
 template<>
-Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
-  // we need to flatten the input
-  assert(_in_size == input._width*input._height*input._channels);
+Tensor<float>& Linear2D<float>::FastMatVec( const Tensor<float>& input, Tensor<float>& output  ) {
+
+  dim3 blocks(_out_size/32, input._num_images, 1);
+  dim3 threads(32,32,1);
+  Kernels::MatVec<<<blocks, threads>>>(_dev_data, input._dev_data, output._dev_data, _out_size, _in_size);
+  cudaDeviceSynchronize();
+
+  return output;
+}
+
+template<>
+Tensor<float> Linear2D<float>::FastMatVec( const Tensor<float>& input ) {
+  Tensor<float> output(input._num_images, _out_size, 1, 1);
+
+  // call the other overload
+  this->FastMatVec( input, output );
+
+  return output;
+}
+
+template<>
+Tensor<float>& Linear2D<float>::operator()(const Tensor<float>& input, Tensor<float>& output) {
+
+  // TODO: re-introduce the assert!!!
 
   cublasHandle_t handle; cublasCreate(&handle);
-
-  // 1 (wide) column, flattened. 1 channel
-  Tensor<float> output(input._num_images, _out_size, 1, 1);
 
   float alpha(1.0), beta(0.0);
 
@@ -36,6 +103,20 @@ Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
   }
 
   cublasDestroy(handle);
+  return output;
+}
+
+template<>
+Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
+  // we need to flatten the input
+  assert(_in_size == input._width*input._height*input._channels);
+
+  // 1 (wide) column, flattened. 1 channel
+  Tensor<float> output(input._num_images, _out_size, 1, 1);
+
+  // call the other overload
+  this->operator()(input, output);
+
   return output;
 }
 
