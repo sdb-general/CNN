@@ -26,13 +26,14 @@ __global__ void MSELoss(float* output, float* result, int size, float* sum) {
 
 __global__ void MSELossDeriv(Tensor<float> loss, Tensor<float> output, Tensor<float> truth, float scale_factor, bool with_relu) {
   int gid = blockIdx.x * blockDim.x + threadIdx.x;
+  const float factor = 2.0 / scale_factor;
 
   if (gid < output.totalSize() and with_relu) {
-    float val = 2 * ( output._dev_data[gid] - truth._dev_data[gid] );
-    loss._dev_data[gid] = val>0.0 ? val : 0.0;
+    float val = output._dev_data[gid]>0.0 ? factor * ( output._dev_data[gid] - truth._dev_data[gid] ) : 0.0;
+    loss._dev_data[gid] = val;
   }
   else if (gid < output.totalSize()) {
-    loss._dev_data[gid] = 2.0 * ( output._dev_data[gid] - truth._dev_data[gid] );
+    loss._dev_data[gid] = factor * ( output._dev_data[gid] - truth._dev_data[gid] );
   }
 }
 
@@ -75,7 +76,7 @@ Tensor<float> MSELossDeriv(const Tensor<float>& output, const Tensor<float>& tru
 
   dim3 blocks( 1 + truth.totalSize() / 1024,1,1);
   dim3 threads(1024,1,1);
-  Kernels::MSELossDeriv<<<blocks, threads>>>(loss, output, truth, output.totalSize(), with_relu); // factor is wrong here
+  Kernels::MSELossDeriv<<<blocks, threads>>>(loss, output, truth, output.totalSize(), with_relu);
 
   return loss;
 }

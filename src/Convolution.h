@@ -2,6 +2,12 @@
 
 #include "Utils.h"
 
+#if defined(NDEBUG)
+#pragma message "ndebug"
+#elif defined(DEBUG)
+#pragma message "debug"
+#endif
+
 // forward declaration
 template <typename dtype>
 struct Tensor;
@@ -15,6 +21,7 @@ struct Convolution2D {
   dtype* _dev_data;
   dtype* _host_data;
   bool   _with_relu;
+  bool _owns_data;
 
   Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true);
   Convolution2D() = delete;
@@ -28,12 +35,20 @@ struct Convolution2D {
   Tensor<dtype>& operator()( const Tensor<dtype>& in, Tensor<dtype>& out );
   // Returns freshly created one
   Tensor<dtype>  operator()( const Tensor<dtype>& in );
+  
+  Tensor<dtype>& FullConvolution( const Tensor<dtype>& in, Tensor<dtype>& out );
+  Tensor<dtype>  FullConvolution( const Tensor<dtype>& in );
 
   void CopyToDevice(dtype* data);
+  void CopyToDevice();
+  void CopyToHost();
   void RandomFill();
   void Clear();
 
-  Tensor<dtype> Backward(Tensor<float> input, Tensor<float> output_deriv);
+  Convolution2D<dtype> Flip();
+
+  // for now, drop the return stuff. We just need to calculate the gradients first
+  void Backward(Tensor<float> input, Tensor<float> output_deriv);
 
   inline size_t totalSize() const {return _in_channels * _out_channels * _size * _size;}
 
@@ -46,7 +61,7 @@ struct Convolution2D {
 
 template <typename dtype>
 inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu, int stride, bool alloc)
-  : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu), _stride(stride)
+  : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu), _stride(stride), _owns_data(alloc)
 {
   if(alloc) {
     _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
@@ -56,6 +71,7 @@ inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, in
 
 template <typename dtype>
 inline void Convolution2D<dtype>::Clear() {
+  assert(_owns_data);
   if(_dev_data) cudaFree(_dev_data);
   if(_host_data) delete[] _host_data;
 }
@@ -63,6 +79,18 @@ inline void Convolution2D<dtype>::Clear() {
 template <typename dtype>
 inline void Convolution2D<dtype>::CopyToDevice(dtype* src_data) {
   cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
+}
+
+template <typename dtype>
+inline void Convolution2D<dtype>::CopyToDevice() {
+  assert(_host_data);
+  cudaMemcpy((void*)_dev_data, (void*)_host_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
+}
+
+template <typename dtype>
+inline void Convolution2D<dtype>::CopyToHost() {
+  assert(_host_data);
+  cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
 }
 
 

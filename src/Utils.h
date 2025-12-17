@@ -44,7 +44,8 @@ void GetRemainingMemory();
 template<typename dtype>
 inline dtype* GetDeviceArray(size_t size) {
   dtype* dev_array;
-  cudaErrorCheck(cudaMalloc( (void**)&dev_array, size*sizeof(dtype) ));
+  cudaErrorCheck(cudaMalloc( (void**)&dev_array,    size*sizeof(dtype) ));
+  cudaErrorCheck(cudaMemset( (void*)  dev_array, 0, size*sizeof(dtype) ));
   return dev_array;
 }
 

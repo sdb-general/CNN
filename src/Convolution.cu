@@ -22,9 +22,12 @@ namespace Kernels {
       - This approach could benefit from a switch to storing channel-first (i.e. not how we
         currently do it).
       - We should handle that way after we've finished correctness
+
+  Notes - at the end I've written it to accumulate instead of write. This is intended for the
+    backwards layer, but I've had to modify the Tensor constructor to memset the device pointer
+    to 0.
 */
 __global__ void
-// Convolution2D(float* in_data, float* out_data, float* kernel, int input._channels, int out_channels, int in_width, int in_height, int out_width, int out_height, int kernel_size, bool with_relu) {
 Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> conv) {
   // x blocks for subsequent images
   int bid_x = blockIdx.x; int tid_x = threadIdx.x;
@@ -37,8 +40,6 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
   if ( tid_x < output._width && tid_y < output._height ) {
     for (int k=0; k<output._channels; k++) {
       float out_val = 0.0;
-      // float* kernel_start = kernel + k * input._channels * kernel_size * kernel_size;
-      
       for (int ch=0; ch<input._channels; ch++) {
           float* k_channel = conv.filterStart(k, ch);
 
@@ -64,6 +65,62 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
   }
 }
 
+// since all of the input channels contribute to the output,
+// we are just going to accumulate in-place
+//
+// Just run with one block of 32 threads. The output is 5x5
+// Need one x block per out_channel and one y block per in_channel
+__global__ void
+Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convolution2D<float> gradient ) {
+  // x blocks for subsequent filters
+  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
+  int bid_y = blockIdx.y; // int tid_y = threadIdx.y;
+
+  // we want one thread for each point in the gradient tensor.
+  // so 6*3*5*5 is 450
+
+  // we want each filter to be cared for by each block
+  float* filter_start = gradient.filterStart(bid_x, bid_y); // write to this
+
+  // then we need to perform our convolution. We will slide the 
+  // output_deriv over the input tensor, and writing something
+  // 5x5 back to the gradient. And do that once per batch
+
+  // this should be tid_x < output._width && tid_y < output._height, but
+  // we eschew the use of the tid_y since we flatten our thread usage.
+  // this just checks we have authority to write output
+
+  // first do the one batch, and then revisit after
+  if (tid_x < gradient._size*gradient._size) {
+    int in_x      = tid_x % gradient._size; // makes sure this is in range 0->4
+    int in_y      = tid_x / gradient._size; // makes sure we get correct row offset
+    float out_val = 0.0;
+
+    for (int im=0; im<input._num_images; im++) {
+  
+      // get the pointer to the input (larger)
+      float* input_ptr = input._dev_data + bid_y*input.imageSize() + im*input.channelSize();
+  
+      // pointer to the output (smaller)
+      float* output_ptr = output_deriv._dev_data + bid_x*output_deriv.imageSize() + im*output_deriv.channelSize();
+  
+  
+      for (int i=0; i<output_deriv._height; i++) {
+        for (int j=0; j<output_deriv._width; j++) {
+          out_val += output_ptr[ i*output_deriv._width + j ] * input_ptr[ (in_x + j) + (in_y + i)*input._width ];
+        }
+      }
+
+    }
+
+    // now we need to write output
+    filter_start[tid_x] = out_val;
+  }
+}
+
+/*
+Should probably try and cache the argmaxes!
+*/
 __global__ void
 MaxPool2D(Tensor<float> input, Tensor<float> output) {
   // x block for each image
@@ -96,7 +153,6 @@ MaxPool2D(Tensor<float> input, Tensor<float> output) {
     channel_start_dst[tid_y*output._width + tid_x] = lMax;
   }
 }
-
 
 __global__ void
 MaxPool2DLoss(Tensor<float> original_input, Tensor<float> output_losses, Tensor<float> pass_back) {
@@ -163,6 +219,33 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
 }
 
 template<>
+Tensor<float>& Convolution2D<float>::FullConvolution(const Tensor<float>& input, Tensor<float>& output) {
+  assert(!_with_relu);
+  dim3 blocks(input._num_images, 1, 1);
+  // TODO: Make this the smallest multiple of 8 bigger than the input width
+  dim3 threads(32,32,1);
+
+  Kernels::Convolution2D<<<blocks, threads>>>(input, output, *this);
+  cudaDeviceSynchronize(); 
+
+  return output;
+}
+
+template<>
+Tensor<float> Convolution2D<float>::FullConvolution(const Tensor<float>& input) {
+  // TODO correct this. Doesn't accept stride > 1
+  int out_width  = input._width  + _size - _stride;
+  int out_height = input._height + _size - _stride;
+
+  Tensor<float> output(input._num_images, out_width, out_height, _out_channels);
+
+  // call the other overload
+  FullConvolution(input, output);
+
+  return output;
+}
+
+template<>
 void Convolution2D<float>::RandomFill() {
   Utils::RandomFill(_dev_data, totalSize());
 }
@@ -191,43 +274,65 @@ Tensor<float> MaxPool2D(Tensor<float>& input) {
 
 template<>
 Tensor<float> MaxPool2DLoss(Tensor<float>& input, Tensor<float>& out_loss) {
+  Tensor<float> passback = input.Like();
+
+  // call the kernel
+  dim3 blocks(input._num_images, input._channels, 1);
+  dim3 threads(32,32,1);
+  Kernels::MaxPool2DLoss<<<blocks, threads>>>( input, out_loss, passback );
+  cudaDeviceSynchronize();
+
+  return passback;
+}
+
+// we will need to put this on the gpu
+template<>
+Convolution2D<float> Convolution2D<float>::Flip() {
+  assert(_stride==1);
+  Convolution2D<float> output( _out_channels, _in_channels, _size, false, 1, true);
+  assert(output._host_data);
+
+  int size2 = _size*_size;
+
+  // make sure we have the original data on the host
+  CopyToHost();
+
+  // we need to take the filters, flip each of them and reverse the orders
+  for (int out=0; out<_out_channels; out++) {
+    for (int in=0; in<_in_channels; in++) {
+      // get the filter
+      float* kernel_start_input  = _host_data + out*_in_channels*size2 + in*size2;
+      float* kernel_start_output = output._host_data + in*_out_channels*size2 + out*size2;
+
+      // now finally, we need to flip the kernels
+      for (int i=0; i<_size; i++) {
+        for (int j=0; j<_size; j++) {
+          kernel_start_output[i*_size+j] = kernel_start_input[ (_size-1-i)*_size + (_size-1-j) ];
+        }
+      }
+    }
+  }
+
+  output.CopyToDevice();
+  return output;
 }
 
 
+// for now, drop the return stuff. We just need to calculate the gradients first
 template<>
-Tensor<float> Convolution2D<float>::Backward(Tensor<float> input, Tensor<float> output_deriv) {
-  // first, let's make sure that the loss tensor can be resized correctly
+void Convolution2D<float>::Backward(Tensor<float> input, Tensor<float> output_deriv) {
   assert(input._num_images == output_deriv._num_images);
   assert(input._channels == _in_channels);
+  assert(_stride == 1);
 
-  // copied from the forward pass
-  int out_width  = 1 + ( input._width  -  ( _size-1 ) - 1 ) / _stride;
-  int out_height = 1 + ( input._height -  ( _size-1 ) - 1 ) / _stride;
-  output_deriv.Resize( out_width, out_height, _out_channels );
-  assert(output_deriv._channels == _out_channels); // shouldn't catch here
+  Convolution2D<float> dW(_in_channels, _out_channels, _size, false);
 
-  // we need a tensor for updating the filters
-  Tensor<float> filter_derivs(input._num_images, _size, _size, _out_channels);
+  dim3 blocks(_out_channels, _in_channels, 1);
+  dim3 threads(32,1,1);
+  Kernels::Convolution2DGradient<<<blocks, threads>>>( input, output_deriv, dW );
+  cudaDeviceSynchronize();
 
-  // next we need to reimagine the output_deriv as a convolution to be applied to our input.
-  // this will create something of the correct shape, which we can thrn perform a 
-  // reduction over as we update the filters.
-  Convolution2D conv_deriv(_in_channels, _out_channels, output_deriv._width, false, 1, false);
-
-  // one image at a time
-  Tensor<float> input_image(1, input._width, input._height, input._channels, false);
-  // Tensor<float> output_image(1, output_deriv._width, output_deriv._height, output_deriv._channels, false);
-  Tensor<float> filter_image(1, _size, _size, _out_channels, false);
-
-  for (int im=0; im<output_deriv._num_images; im++) {
-    conv_deriv._dev_data = output_deriv.imageStart(im);
-    
-    // one image at a time. Only because we haven't written support for
-    // multiple images in the convolution part, and I wanna reuse that
-    input_image._dev_data  = input.imageStart(im);
-    filter_image._dev_data = filter_derivs.imageStart(im);
-
-    conv_deriv(input, filter_image);
-  }
+  dW.CopyToHost();
+  (void)dW;
 }
 

@@ -64,8 +64,10 @@ inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
   std::cout << "Constructing Tensor at " << std::hex << (void*)this << std::dec << "\n";
   // allocate enough space for all of them
-  if (alloc)
-    cudaErrorCheck( cudaMalloc((void**)&_dev_data, totalSize() * sizeof(dtype)) );
+  if (alloc) {
+    _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
+    cudaMemset( (void*)_dev_data, 0, totalSize() * sizeof(dtype) );
+  }
 }
 
 // TODO: add the clear call to a queue for later
