@@ -24,15 +24,11 @@ __global__ void MSELoss(float* output, float* result, int size, float* sum) {
   }
 }
 
-__global__ void MSELossDeriv(Tensor<float> loss, Tensor<float> output, Tensor<float> truth, float scale_factor, bool with_relu) {
+__global__ void MSELossDeriv(Tensor<float> loss, Tensor<float> output, Tensor<float> truth, float scale_factor) {
   int gid = blockIdx.x * blockDim.x + threadIdx.x;
   const float factor = 2.0 / scale_factor;
 
-  if (gid < output.totalSize() and with_relu) {
-    float val = output._dev_data[gid]>0.0 ? factor * ( output._dev_data[gid] - truth._dev_data[gid] ) : 0.0;
-    loss._dev_data[gid] = val;
-  }
-  else if (gid < output.totalSize()) {
+  if (gid < output.totalSize()) {
     loss._dev_data[gid] = factor * ( output._dev_data[gid] - truth._dev_data[gid] );
   }
 }
@@ -69,14 +65,26 @@ float MSELoss(const Tensor<float>& output, const Tensor<float>& result) {
   return loss / N;
 }
 
-Tensor<float> MSELossDeriv(const Tensor<float>& output, const Tensor<float>& truth, bool with_relu) {
+Tensor<float> MSELossDeriv(const Tensor<float>& output, const Tensor<float>& truth) {
   assert(truth.totalSize() == output.totalSize());
 
   Tensor<float> loss = output.Like();
 
   dim3 blocks( 1 + truth.totalSize() / 1024,1,1);
   dim3 threads(1024,1,1);
-  Kernels::MSELossDeriv<<<blocks, threads>>>(loss, output, truth, output.totalSize(), with_relu);
+  Kernels::MSELossDeriv<<<blocks, threads>>>(loss, output, truth, output.totalSize());
 
   return loss;
+}
+
+/*
+On the fly loss calculation for the relu layer. If the input to this
+layer was <= 0, then set this gradient to 0.
+*/
+void ReLULoss(Tensor<float>& input, Tensor<float>& loss){
+  assert(input.totalSize() == loss.totalSize());
+  float* input_ptr = input._dev_data;
+  float* loss_ptr  = loss._dev_data;
+  auto fcn = [input_ptr, loss_ptr] __device__ (int idx) { loss_ptr[idx] = ( input_ptr[idx] <= 0.0f ) ? 0.0f : loss_ptr[idx]; };
+  Utils::LambdaKernel1DWrapper(fcn, input.totalSize());
 }

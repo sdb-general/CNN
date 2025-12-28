@@ -76,7 +76,7 @@ __global__ void LambdaKernel1D(Callable c, size_t max) {
 template <typename Callable>
 void LambdaKernel1DWrapper(Callable c, size_t max) {
   // Hide this stuff from the host compiler
-  #ifdef __CUDA_ARCH__
+  #ifdef __NVCC__
   dim3 blocks(1 + max / 1024,1,1);
   dim3 threads(1024,1,1);
   LambdaKernel1D<<<blocks, threads>>>(c, max); cudaDeviceSynchronize();

@@ -48,7 +48,7 @@ struct Convolution2D {
   Convolution2D<dtype> Flip();
 
   // for now, drop the return stuff. We just need to calculate the gradients first
-  void Backward(Tensor<float> input, Tensor<float> output_deriv);
+  Tensor<dtype> Backward(Tensor<float>& input, Tensor<float>& output_deriv);
 
   inline size_t totalSize() const {return _in_channels * _out_channels * _size * _size;}
 

@@ -32,6 +32,7 @@ public:
   void Clear();
   void CopyToDevice(dtype* data);
   void CopyToHost();
+  void Pad(int pad_size);
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
@@ -66,7 +67,6 @@ inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels
   // allocate enough space for all of them
   if (alloc) {
     _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
-    cudaMemset( (void*)_dev_data, 0, totalSize() * sizeof(dtype) );
   }
 }
 

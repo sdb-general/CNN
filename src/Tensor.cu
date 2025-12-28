@@ -7,8 +7,11 @@ static __global__ void Compare(float* a, float* b, bool* output, int total_size)
   int tid_x = threadIdx.x;
   int global_id = blockDim.x * blockIdx.x + threadIdx.x;
 
-  if ( global_id < total_size )
-    array[ tid_x ] = (abs( a[global_id] - b[global_id] ) < 1e-3);
+  if ( global_id < total_size ) {
+    bool val =  (abs( a[global_id] - b[global_id] ) < 1e-5);
+    if (!val) printf("%f, %f, %d\n", a[global_id], b[global_id], global_id);
+    array[ tid_x ] = val;
+  }
   else
     array[ tid_x ] = true; // default to true (this is for threads beyond the end of the array)
 
@@ -51,6 +54,8 @@ bool Tensor<float>::operator==(const Tensor<float>& other) {
   for (int i=0; i<num_blocks; i++)
     output &= h_bool[i];
 
+  cudaFree(d_bool);
+
   return output;
 }
 
@@ -63,3 +68,49 @@ template<>
 void Tensor<float>::Print() const {
   PrintKernel<<<1,1>>>(_dev_data);
 };
+
+namespace Kernels{
+__global__ void Pad( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, int pad_size, Tensor<float> tensor ) {
+  int bid_x = blockIdx.x;  int bid_y = blockIdx.y;
+  int tid_x = threadIdx.x; int tid_y = threadIdx.y;
+
+  if (tid_x < tensor._width and tid_y < tensor._height) {
+    new_dev_data[
+      bid_x*tensor._channels*(2*pad_size+tensor._width)*(2*pad_size+tensor._height) + // image start
+      bid_y*(2*pad_size+tensor._width)*(2*pad_size+tensor._height) +                  // channel start
+      pad_size*(2*pad_size+tensor._width) +                                           // skip past pad_size rows
+      pad_size +                                                                      // skip past pad_size cols
+      tid_y*(2*pad_size+tensor._width) + tid_x                                        // finally, offset to the actual pixel
+    ] = old_dev_data[
+      bid_x*tensor._channels*tensor._width*tensor._height + // image start
+      bid_y*tensor._width*tensor._height +                  // channel start
+      tid_y*tensor._width + tid_x
+    ];
+
+  }
+
+}
+
+}
+
+template<>
+void Tensor<float>::Pad( int pad_size ) {
+  assert(_width <= 28);
+
+  // new device array
+  float* new_dev_data = Utils::GetDeviceArray<float>( _num_images * _channels * ( _width + 2*pad_size ) * ( _height + 2*pad_size ) );
+  
+  // launch the kernel. one x block per image, one y block per channel
+  dim3 blocks(_num_images, _channels, 1);
+  dim3 threads(32,32,1);
+  Kernels::Pad<<<blocks, threads>>>( _dev_data, new_dev_data, pad_size, *this );
+  cudaDeviceSynchronize();
+
+  // update stuff
+  _width  += 2*pad_size;
+  _height += 2*pad_size;
+
+  // clear the current dev data
+  Clear();
+  _dev_data = new_dev_data;
+}

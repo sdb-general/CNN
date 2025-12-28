@@ -9,33 +9,73 @@ int main() {
   Convolution2D<float> k1(3,6,5, true);
   k1.CopyToDevice(conv1.get());
 
+  Convolution2D<float> k2(6,8,5,true);
+  k2.CopyToDevice(conv2.get());
+
   Tensor<float> input(2, 32,32,3);
   input.CopyToDevice(input_tensor.get());
 
   Tensor<float> out1 = k1(input);
-  out1.CopyToHost();
+  Tensor<float> out2 = MaxPool2D(out1);
+  Tensor<float> out3 = k2(out2);
+  Tensor<float> out4 = MaxPool2D(out3);
 
-  Tensor<float> expected_output(2,28,28,6);
+  Tensor<float> expected_output(2,5,5,8);
   expected_output.CopyToDevice(output_tensor.get());
 
-  Tensor<float> y(2,28,28,6);
+  Tensor<float> y(2,5,5,8);
   y.CopyToDevice(y_correct.get());
 
-  // assert(expected_output == out1);
+  Tensor<float> t_grad_after_k2(2,14,14,6);
+  t_grad_after_k2.CopyToDevice(grad_after_k2.get());
+  
+  Tensor<float> t_grad_before_k2(2,10,10,8);
+  t_grad_before_k2.CopyToDevice(grad_before_k2.get()); t_grad_before_k2.CopyToHost();
+  
+  Tensor<float> t_grad_before_pool(2,5,5,8);
+  t_grad_before_pool.CopyToDevice(grad_before_pool.get());
 
-  float loss = MSELoss(out1, y);
+  assert(expected_output == out4);
+
+  float loss = MSELoss(out4, y);
   std::cout << "loss= " << loss << "\n";
 
-  Tensor<float> loss_tensor = MSELossDeriv(out1, y, true);
-  loss_tensor.CopyToHost();
+  // warning - mistake. The relu should come after the maxpool, not 
+  // during the calculation of derivative
+  Tensor<float> loss_tensor1 = MSELossDeriv(out4, y);
 
-  /*Tensor<float> grad_k1 =*/ k1.Backward(input, loss_tensor);
+  assert(t_grad_before_pool==loss_tensor1);
+
+  Tensor<float> loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1);
+  ReLULoss(out3, loss_tensor2); out3.CopyToHost(); loss_tensor2.CopyToHost();
+  
+  assert(t_grad_before_k2==loss_tensor2);
+  Tensor<float> loss_tensor3 = k2.Backward(out2, loss_tensor2);
+  assert(loss_tensor3==t_grad_after_k2);
+
+  Tensor<float> loss_tensor4 = MaxPool2DLoss(out1, loss_tensor3);
+  ReLULoss(out1, loss_tensor4);
+  Tensor<float> loss_tensor5 = k1.Backward(input, loss_tensor4);
+  loss_tensor1.CopyToHost();
+  loss_tensor2.CopyToHost();
+  loss_tensor3.CopyToHost();
+  loss_tensor4.CopyToHost();
+  loss_tensor5.CopyToHost();
 
   k1.Clear();
+  k2.Clear();
   input.Clear();
-  out1.Clear();
+  y.Clear();
   expected_output.Clear();
-  loss_tensor.Clear();
-  // grad_k1.Clear();
+  out1.Clear();
+  out2.Clear();
+  out3.Clear();
+  out4.Clear();
+  expected_output.Clear();
+  loss_tensor1.Clear();
+  loss_tensor2.Clear();
+  loss_tensor3.Clear();
+  loss_tensor4.Clear();
+  loss_tensor5.Clear();
   return 0;
 }

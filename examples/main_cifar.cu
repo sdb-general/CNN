@@ -52,7 +52,7 @@ int main() {
   Tensor<float> output7 = linear3(output6);
   ReLU(output7);
 
-  Tensor<float> tensor_loss = MSELossDeriv(output7, label_mini_batch, true);
+  Tensor<float> tensor_loss = MSELossDeriv(output7, label_mini_batch);
   tensor_loss.CopyToHost();
   Tensor<float> loss7 = linear3.Backward(output6, tensor_loss);
 

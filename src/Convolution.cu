@@ -118,6 +118,49 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
   }
 }
 
+// over-subscribe the threads here. conv should have (in the first instance) 6 in channels and 8 out channels
+// so we should run with one x block per image, and one y block per _in_channel
+//
+// Note each of the passback channels needs to be written to by all of the 
+//
+//
+//
+//
+__global__ void
+Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv ) {
+  // x blocks for subsequent images
+  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
+
+  const int size = conv._size;
+  
+  // y block for each channel of the passback tensor (should be fewer than the loss tensor)
+  // i.e., one y block for each in_channel
+  int bid_y = blockIdx.y; int tid_y = threadIdx.y;
+
+  // where are we writing to?
+  float* dst = passback.channelStart(bid_x, bid_y);
+
+  if (tid_x < passback._width and tid_y < passback._height) {
+    float out_val = 0.;
+
+    for (int o_ch=0; o_ch<conv._out_channels; o_ch++) {
+      float* filter   = conv.filterStart(o_ch, bid_y);
+      float* loss_ptr = loss.channelStart(bid_x, o_ch);
+
+      for (int i=0; i<size; i++) {
+        for (int j=0; j<size; j++) {
+          bool valid = ((tid_x+j) < loss._width) and ((tid_y+i) < loss._height);
+          float val  = valid ?
+            filter[ (size-1-i)*size + (size-1-j) ] * loss_ptr[(tid_y+i)*loss._width+(tid_x+j)] : 0.0;
+          out_val += val;
+        }
+      }
+    }
+    dst[ tid_y*passback._width+tid_x ] = out_val;
+  }
+
+}
+
 /*
 Should probably try and cache the argmaxes!
 */
@@ -320,7 +363,7 @@ Convolution2D<float> Convolution2D<float>::Flip() {
 
 // for now, drop the return stuff. We just need to calculate the gradients first
 template<>
-void Convolution2D<float>::Backward(Tensor<float> input, Tensor<float> output_deriv) {
+Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv) {
   assert(input._num_images == output_deriv._num_images);
   assert(input._channels == _in_channels);
   assert(_stride == 1);
@@ -334,5 +377,20 @@ void Convolution2D<float>::Backward(Tensor<float> input, Tensor<float> output_de
 
   dW.CopyToHost();
   (void)dW;
+
+  /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
+  /*                       full conv for the return tensor                               */
+  /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
+
+  Tensor<float> passback = input.Like();
+  output_deriv.Pad( _size-1 );
+
+  dim3 blocks2(input._num_images, this->_in_channels, 1);
+  dim3 threads2(32,32,1);
+  Kernels::Convolution2DBackprop<<<blocks2, threads2>>>( output_deriv, passback, *this );
+  cudaDeviceSynchronize();
+
+  dW.Clear();
+  return passback;
 }
 

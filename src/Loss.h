@@ -3,4 +3,5 @@
 #include "Tensor.h"
 
 float MSELoss(const Tensor<float>&, const Tensor<float>&);
-Tensor<float> MSELossDeriv(const Tensor<float>&, const Tensor<float>&, bool with_relu);
+Tensor<float> MSELossDeriv(const Tensor<float>&, const Tensor<float>&);
+void ReLULoss(Tensor<float>&, Tensor<float>&);
