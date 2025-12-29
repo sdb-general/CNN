@@ -26,12 +26,14 @@ int PadToBoundary(int array_size, int desired_boundary) {
 
 // TODO: define a macro for debug, make this function a nullopt if it's not defined
 inline void checkCudaError( cudaError_t err, const char* file, int line) {
+  #ifdef Debug
   if ( err != cudaSuccess ) {
     fprintf(stderr, "Found error %s at %s:%d\n", cudaGetErrorString(err), file, line);
     exit(err);
   }
   else
     printf("CudaSuccess at %s:%d\n", file, line);
+  #endif
 }
 
 namespace Utils {

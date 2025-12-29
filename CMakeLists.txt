@@ -36,11 +36,11 @@ endif()
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
   message(STATUS "Debug build")
+  add_compile_definitions(Debug)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")
   message(STATUS "Release build")
+  add_compile_definitions(Release)
 endif()
-
-
 
 # enable extended lambdas
 set(CMAKE_CUDA_FLAGS "${CMAKE_CUDA_FLAGS} --extended-lambda" )

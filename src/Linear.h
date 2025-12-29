@@ -40,7 +40,10 @@ inline Linear2D<dtype>::Linear2D(int in_size, int out_size, bool with_relu)
 
 template <typename dtype>
 inline void Linear2D<dtype>::Clear() {
-  if(_dev_data) cudaFree(_dev_data);
+  if(_dev_data) {
+    cudaFree(_dev_data);
+    _dev_data = nullptr;
+  }
 }
 
 template <typename dtype>

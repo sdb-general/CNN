@@ -2,12 +2,6 @@
 
 #include "Utils.h"
 
-#if defined(NDEBUG)
-#pragma message "ndebug"
-#elif defined(DEBUG)
-#pragma message "debug"
-#endif
-
 // forward declaration
 template <typename dtype>
 struct Tensor;
@@ -69,8 +63,14 @@ inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, in
 template <typename dtype>
 inline void Convolution2D<dtype>::Clear() {
   assert(_owns_data);
-  if(_dev_data) cudaFree(_dev_data);
-  if(_host_data) delete[] _host_data;
+  if(_dev_data) {
+    cudaFree(_dev_data);
+    _dev_data = nullptr;
+  }
+  if(_host_data) {
+    delete[] _host_data;
+    _host_data = nullptr;
+  }
 }
 
 template <typename dtype>

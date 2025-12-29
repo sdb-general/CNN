@@ -63,7 +63,9 @@ inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels
   : _num_images(num_images), _width(width), _height(height), _channels(channels)
 {
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
+  #ifdef Debug
   std::cout << "Constructing Tensor at " << std::hex << (void*)this << std::dec << "\n";
+  #endif
   // allocate enough space for all of them
   if (alloc) {
     _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
