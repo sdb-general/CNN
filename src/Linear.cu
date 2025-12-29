@@ -94,10 +94,6 @@ Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor
 
   }
 
-  gradient.CopyToHost();
-  for (int i=0; i<gradient.totalSize(); i++) std::cout << gradient._host_data[i] << " ";
-  std::cout << "\n";
-
   Tensor<float> backward(input._num_images, _in_size, 1, 1);
 
   beta = 0.0;
@@ -123,15 +119,11 @@ Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor
     );
   }
 
-  backward.CopyToHost();
-  for (int i=0; i<backward.totalSize(); i++) std::cout << backward._host_data[i] << " ";
-  std::cout << "\n";
-
   cublasDestroy(handle);
 
   // now subtract the gradient from the underlying array
-  auto subtraction = [=] __device__ (int idx){ _dev_data[idx] -= gradient._dev_data[idx]; };
-  Utils::LambdaKernel1DWrapper(subtraction, totalSize());
+  // auto subtraction = [=] __device__ (int idx){ _dev_data[idx] -= gradient._dev_data[idx]; };
+  // Utils::LambdaKernel1DWrapper(subtraction, totalSize());
 
   return backward;
 }

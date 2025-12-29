@@ -262,33 +262,6 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
 }
 
 template<>
-Tensor<float>& Convolution2D<float>::FullConvolution(const Tensor<float>& input, Tensor<float>& output) {
-  assert(!_with_relu);
-  dim3 blocks(input._num_images, 1, 1);
-  // TODO: Make this the smallest multiple of 8 bigger than the input width
-  dim3 threads(32,32,1);
-
-  Kernels::Convolution2D<<<blocks, threads>>>(input, output, *this);
-  cudaDeviceSynchronize(); 
-
-  return output;
-}
-
-template<>
-Tensor<float> Convolution2D<float>::FullConvolution(const Tensor<float>& input) {
-  // TODO correct this. Doesn't accept stride > 1
-  int out_width  = input._width  + _size - _stride;
-  int out_height = input._height + _size - _stride;
-
-  Tensor<float> output(input._num_images, out_width, out_height, _out_channels);
-
-  // call the other overload
-  FullConvolution(input, output);
-
-  return output;
-}
-
-template<>
 void Convolution2D<float>::RandomFill() {
   Utils::RandomFill(_dev_data, totalSize());
 }
@@ -361,7 +334,6 @@ Convolution2D<float> Convolution2D<float>::Flip() {
 }
 
 
-// for now, drop the return stuff. We just need to calculate the gradients first
 template<>
 Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv) {
   assert(input._num_images == output_deriv._num_images);

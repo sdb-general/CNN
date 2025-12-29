@@ -71,7 +71,6 @@ int main() {
   out2.Clear();
   out3.Clear();
   out4.Clear();
-  expected_output.Clear();
   loss_tensor1.Clear();
   loss_tensor2.Clear();
   loss_tensor3.Clear();

@@ -36,9 +36,6 @@ struct Convolution2D {
   // Returns freshly created one
   Tensor<dtype>  operator()( const Tensor<dtype>& in );
   
-  Tensor<dtype>& FullConvolution( const Tensor<dtype>& in, Tensor<dtype>& out );
-  Tensor<dtype>  FullConvolution( const Tensor<dtype>& in );
-
   void CopyToDevice(dtype* data);
   void CopyToDevice();
   void CopyToHost();
