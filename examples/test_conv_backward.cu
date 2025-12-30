@@ -16,10 +16,12 @@ int main() {
   Tensor<float> input(2, 32,32,3);
   input.CopyToDevice(input_tensor.get());
 
-  Tensor<float> out1 = k1(input);
-  Tensor<float> out2 = MaxPool2D(out1);
-  Tensor<float> out3 = k2(out2);
-  Tensor<float> out4 = MaxPool2D(out3);
+  Tensor<float> out1    = k1(input);
+  Tensor<float> argmax1 = out1.Like();
+  Tensor<float> out2    = MaxPool2D(out1, argmax1);
+  Tensor<float> out3    = k2(out2);
+  Tensor<float> argmax3 = out3.Like();
+  Tensor<float> out4    = MaxPool2D(out3, argmax3);
 
   Tensor<float> expected_output(2,5,5,8);
   expected_output.CopyToDevice(output_tensor.get());
@@ -46,14 +48,14 @@ int main() {
 
   assert(t_grad_before_pool==loss_tensor1);
 
-  Tensor<float> loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1);
+  Tensor<float> loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1, argmax3);
   ReLULoss(out3, loss_tensor2); out3.CopyToHost(); loss_tensor2.CopyToHost();
   
   assert(t_grad_before_k2==loss_tensor2);
   Tensor<float> loss_tensor3 = k2.Backward(out2, loss_tensor2);
   assert(loss_tensor3==t_grad_after_k2);
 
-  Tensor<float> loss_tensor4 = MaxPool2DLoss(out1, loss_tensor3);
+  Tensor<float> loss_tensor4 = MaxPool2DLoss(out1, loss_tensor3, argmax1);
   ReLULoss(out1, loss_tensor4);
   Tensor<float> loss_tensor5 = k1.Backward(input, loss_tensor4);
   loss_tensor1.CopyToHost();
@@ -76,5 +78,10 @@ int main() {
   loss_tensor3.Clear();
   loss_tensor4.Clear();
   loss_tensor5.Clear();
+  argmax1.Clear();
+  argmax3.Clear();
+  t_grad_after_k2.Clear();
+  t_grad_before_k2.Clear();
+  t_grad_before_pool.Clear();
   return 0;
 }

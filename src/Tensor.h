@@ -33,6 +33,7 @@ public:
   void CopyToDevice(dtype* data);
   void CopyToHost();
   void Pad(int pad_size);
+  void Zero();
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
@@ -87,11 +88,6 @@ inline Tensor<dtype>& Tensor<dtype>::operator=(Tensor<dtype>&& other) {
   return *this;
 }
 
-
-// template <typename dtype>
-// inline Tensor<dtype>::~Tensor()
-// {
-// }
 
 template <typename dtype>
 inline void Tensor<dtype>::Clear() {
@@ -149,7 +145,7 @@ inline Tensor<dtype> Tensor<dtype>::Like() const {
 template <typename dtype>
 inline void Tensor<dtype>::Resize(int width, int height, int channels) {
   assert(width*height*channels == channelSize());
-  _width  = width;
-  _height = height;
+  _width    = width;
+  _height   = height;
   _channels = channels;
 }

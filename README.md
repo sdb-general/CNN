@@ -8,7 +8,6 @@ We will first target the CIFAR10 dataset (downloaded already), which are stored
   - Unit test for gradients of each layer
   - Unit test for different strides
   - Redo the maxpool backpropagation. We don't need to recalculate the argmaxes
-  - Want to remove the need to pad the loss tensor when we propagate backwards
 
 
 # Convolutional layers

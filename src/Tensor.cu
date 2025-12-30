@@ -73,6 +73,13 @@ void Tensor<float>::Print() const {
   PrintKernel<<<1,1>>>(_dev_data);
 };
 
+template<>
+void Tensor<float>::Zero() {
+  float* ptr = _dev_data;
+  auto fcn = [ptr] __device__ (int idx) { ptr[idx] = 0.0; };
+  Utils::LambdaKernel1DWrapper(fcn, totalSize());
+}
+
 namespace Kernels{
 __global__ void Pad( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, int pad_size, Tensor<float> tensor ) {
   int bid_x = blockIdx.x;  int bid_y = blockIdx.y;
