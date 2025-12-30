@@ -9,7 +9,11 @@ static __global__ void Compare(float* a, float* b, bool* output, int total_size)
 
   if ( global_id < total_size ) {
     bool val =  (abs( a[global_id] - b[global_id] ) < 1e-5);
+
+    #ifdef Debug
     if (!val) printf("%f, %f, %d\n", a[global_id], b[global_id], global_id);
+    #endif
+
     array[ tid_x ] = val;
   }
   else

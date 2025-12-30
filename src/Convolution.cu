@@ -127,7 +127,7 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
 //
 //
 __global__ void
-Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv ) {
+Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv, int padding ) {
   // x blocks for subsequent images
   int bid_x = blockIdx.x; int tid_x = threadIdx.x;
 
@@ -149,9 +149,11 @@ Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution
 
       for (int i=0; i<size; i++) {
         for (int j=0; j<size; j++) {
-          bool valid = ((tid_x+j) < loss._width) and ((tid_y+i) < loss._height);
+          bool valid = ((tid_x+j) - padding >= 0) and ((tid_y+i) - padding >= 0)
+                  and  ((tid_x+j) - padding < loss._width) and ((tid_y+i) - padding < loss._height);
           float val  = valid ?
-            filter[ (size-1-i)*size + (size-1-j) ] * loss_ptr[(tid_y+i)*loss._width+(tid_x+j)] : 0.0;
+            filter[ (size-1-i)*size + (size-1-j) ] * loss_ptr[(tid_y+i-padding)*loss._width+(tid_x+j-padding)]
+            : 0.0; // it was working previously because the loss._width was set correctly
           out_val += val;
         }
       }
@@ -355,11 +357,10 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
 
   Tensor<float> passback = input.Like();
-  output_deriv.Pad( _size-1 );
 
   dim3 blocks2(input._num_images, this->_in_channels, 1);
   dim3 threads2(32,32,1);
-  Kernels::Convolution2DBackprop<<<blocks2, threads2>>>( output_deriv, passback, *this );
+  Kernels::Convolution2DBackprop<<<blocks2, threads2>>>( output_deriv, passback, *this, _size-1 );
   cudaDeviceSynchronize();
 
   dW.Clear();

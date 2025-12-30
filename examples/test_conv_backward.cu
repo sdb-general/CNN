@@ -40,8 +40,7 @@ int main() {
   float loss = MSELoss(out4, y);
   std::cout << "loss= " << loss << "\n";
 
-  // warning - mistake. The relu should come after the maxpool, not 
-  // during the calculation of derivative
+  // now time to backpropagate
   Tensor<float> loss_tensor1 = MSELossDeriv(out4, y);
 
   assert(t_grad_before_pool==loss_tensor1);
