@@ -26,7 +26,7 @@ struct Linear2D{
   void Clear();
   void RandomFill();
 
-  Tensor<dtype> Backward(const Tensor<dtype>& input, const Tensor<dtype>& output_deriv);
+  Tensor<dtype> Backward(const Tensor<dtype>& input, const Tensor<dtype>& output_deriv, Tensor<dtype>& gradient);
 
   inline size_t totalSize() const { return _in_size*_out_size; }
 };

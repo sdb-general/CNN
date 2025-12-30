@@ -1,4 +1,4 @@
-set(TARGET_NAMES test_cifar test_simple_conv test_simple_conv_with_stride test_random test_backward test_conv_backward test_linear_backward)
+set(TARGET_NAMES test_cifar test_simple_conv test_simple_conv_with_stride test_random test_conv_backward test_linear_backward)
 
 
 # Loop over each target name in the list

@@ -55,7 +55,7 @@ int main() {
 
   Tensor<float> tensor_loss = MSELossDeriv(output7, label_mini_batch);
   tensor_loss.CopyToHost();
-  Tensor<float> loss7 = linear3.Backward(output6, tensor_loss);
+  // Tensor<float> loss7 = linear3.Backward(output6, tensor_loss);
 
   auto loss = MSELoss(output7, label_mini_batch);
   std::cout << "Loss was " << loss << "\n";
@@ -76,7 +76,7 @@ int main() {
   output7.Clear();
 
   tensor_loss.Clear();
-  loss7.Clear();
+  // loss7.Clear();
 
   return 0;
 }

@@ -96,6 +96,9 @@ def main():
   printTensor(grad_out3, "grad_after_k2")
   printTensor(grad_out4, "grad_before_k2")
   printTensor(grad_out6, "grad_before_pool")
+
+  printTensor(net.conv1.weight.grad, "conv1_grad")
+  printTensor(net.conv2.weight.grad, "conv2_grad")
   pass
 
 if __name__ == "__main__":

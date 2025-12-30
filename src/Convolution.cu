@@ -233,20 +233,21 @@ Convolution2D<float> Convolution2D<float>::Flip() {
 
 
 template<>
-Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv) {
+Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv, Tensor<float>& gradient) {
   assert(input._num_images == output_deriv._num_images);
   assert(input._channels == _in_channels);
   assert(_stride == 1);
+  assert(gradient._width == _size);
+  assert(gradient._num_images == _out_channels);
+  assert(gradient._channels == _in_channels);
 
-  Convolution2D<float> dW(_in_channels, _out_channels, _size, false);
+  Convolution2D<float> dW(_in_channels, _out_channels, _size, false, _stride, false);
+  dW._dev_data = gradient._dev_data;
 
   dim3 blocks(_out_channels, _in_channels, 1);
   dim3 threads(32,1,1);
   Kernels::Convolution2DGradient<<<blocks, threads>>>( input, output_deriv, dW );
   cudaDeviceSynchronize();
-
-  dW.CopyToHost();
-  (void)dW;
 
   /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
   /*                       full conv for the return tensor                               */
@@ -259,7 +260,6 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   Kernels::Convolution2DBackprop<<<blocks2, threads2>>>( output_deriv, passback, *this, _size-1 );
   cudaDeviceSynchronize();
 
-  dW.Clear();
   return passback;
 }
 

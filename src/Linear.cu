@@ -58,17 +58,15 @@ We can't update the weights one at a time. We have to average over the batch!
 */
 
 template<>
-Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor<float>& output_deriv) {
+Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor<float>& output_deriv, Tensor<float>& gradient) {
   assert(output_deriv._width == _out_size);
   assert(input._width == _in_size);
+  assert(gradient._width  == _in_size);
+  assert(gradient._height == _out_size);
 
   cublasHandle_t handle; cublasCreate(&handle);
 
   float alpha(1.0), beta(1.0);
-
-  // this is a misnomer. We need to average these ones and update the underlying
-  // matrix...
-  Tensor<float> gradient(1, _in_size, _out_size, 1);
 
   // NOTE BETA = 1.0 EFFECTIVELY DOES REDUCTION IN-PLACE!
 

@@ -8,9 +8,13 @@
 int main() {
   Linear2D<float> linear1(80, 40);
   linear1.CopyToDevice(fc1.get());
+  Tensor<float> l1_grad(1,80,40,1);
+  Tensor<float> l1_grad_actual(1,80,40,1); l1_grad_actual.CopyToDevice(fc1_grad.get());
   
   Linear2D<float> linear2(40, 10);
   linear2.CopyToDevice(fc2.get());
+  Tensor<float> l2_grad(1,40,10,1);
+  Tensor<float> l2_grad_actual(1,40,10,1); l2_grad_actual.CopyToDevice(fc2_grad.get());
 
   Tensor<float> input(2,80,1,1);
   input.CopyToDevice(input_tensor.get());
@@ -40,11 +44,19 @@ int main() {
   ReLULoss(out2, loss_tensor1);
   assert(t_grad_out3 == loss_tensor1);
 
-  Tensor<float> loss_tensor2 = linear2.Backward(out1, loss_tensor1);
+  Tensor<float> loss_tensor2 = linear2.Backward(out1, loss_tensor1, l2_grad);
   assert(t_grad_out2 == loss_tensor2);
 
   ReLULoss(out1, loss_tensor2);
   assert(t_grad_out1 == loss_tensor2);
+
+  Tensor<float> loss_tensor3 = linear1.Backward(input, loss_tensor2, l1_grad);
+
+  // final test. are the gradients correct?
+  assert(l1_grad==l1_grad_actual);
+  assert(l2_grad==l2_grad_actual);
+
+  l1_grad.CopyToHost();
 
 
   linear1.Clear();
@@ -58,4 +70,8 @@ int main() {
   t_grad_out2.Clear();
   t_grad_out3.Clear();
   t_grad_out4.Clear();
+  l1_grad.Clear();
+  l1_grad_actual.Clear();
+  l2_grad.Clear();
+  l2_grad_actual.Clear();
 }

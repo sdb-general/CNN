@@ -79,6 +79,9 @@ def main():
   printTensor(grad_out2, "grad_out2")
   printTensor(grad_out3, "grad_out3")
   printTensor(grad_out4, "grad_out4")
+
+  printTensor(net.fc1.weight.grad, "fc1_grad")
+  printTensor(net.fc2.weight.grad, "fc2_grad")
   pass
 
 if __name__ == "__main__":

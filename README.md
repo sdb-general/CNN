@@ -5,9 +5,7 @@ We will first target the CIFAR10 dataset (downloaded already), which are stored
 1024 bytes for each subsequent channel.
 
 # Immediate to-do list
-  - Unit test for gradients of each layer
   - Unit test for different strides
-  - Redo the maxpool backpropagation. We don't need to recalculate the argmaxes
 
 
 # Convolutional layers
