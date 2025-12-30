@@ -89,14 +89,3 @@ inline void Convolution2D<dtype>::CopyToHost() {
   assert(_host_data);
   cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
 }
-
-
-/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
-/*                                         maxpool                                                */
-/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
-
-template <typename dtype>
-Tensor<dtype> MaxPool2D(Tensor<dtype>&);
-
-template <typename dtype>
-Tensor<dtype> MaxPool2DLoss(Tensor<dtype>& input, Tensor<dtype>& out_loss);

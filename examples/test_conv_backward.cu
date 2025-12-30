@@ -3,6 +3,7 @@
 #include "Loss.h"
 #include "Utils.h"
 #include "Tensor.h"
+#include "Pool.h"
 #include "Conv_Backwards.h"
 
 int main() {

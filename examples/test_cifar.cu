@@ -5,6 +5,7 @@
 #include "Linear.h"
 #include "ReLU.h"
 #include "Loss.h"
+#include "Pool.h"
 #include "Utils.h"
 
 /*

@@ -2,6 +2,7 @@
 #include "Convolution.h"
 #include "Linear.h"
 #include "ReLU.h"
+#include "Pool.h"
 #include "KernelTest.h"
 
 #include <iostream>
