@@ -5,8 +5,11 @@ We will first target the CIFAR10 dataset (downloaded already), which are stored
 1024 bytes for each subsequent channel.
 
 # Immediate to-do list
-  - Unit test for different strides
   - We drop a lot of threads in the backprop
+  - We don't support padding in the convolutional layers
+
+# Secondary to-do list
+  - We could consolidate some of the headers for the unit tests, where the layers are identical
 
 
 # Convolutional layers
