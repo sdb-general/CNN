@@ -1,0 +1,85 @@
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+
+torch.manual_seed(0)
+grad_out1 = None
+grad_out2 = None
+grad_out3 = None
+grad_out4 = None
+
+def hook1(grad):
+  global grad_out1
+  grad_out1 = grad
+
+def hook2(grad):
+  global grad_out2
+  grad_out2 = grad
+
+def hook3(grad):
+  global grad_out3
+  grad_out3 = grad
+
+def hook4(grad):
+  global grad_out4
+  grad_out4 = grad
+
+class Net(nn.Module):
+  def __init__(self):
+    super().__init__()
+    self.conv1 = nn.Conv2d(3, 4, 5, stride=1, bias=False, padding=2)
+    self.conv2 = nn.Conv2d(4, 6, 5, stride=3, bias=False, padding=2)
+    # self.pool = nn.MaxPool2d(2, 2)
+
+  def forward(self, x):
+    x = F.relu(self.conv1(x))
+    x = F.relu(self.conv2(x))
+    return x
+
+def printTensor(tensor, name):
+  # return
+  total_size = len(tensor.flatten().tolist())
+  print(f"{name}. Shape {tensor.shape}, total size {total_size}")
+  formatted = "static std::unique_ptr<float[], CustomDeleter>" + name + "(new float[" + str(total_size) + "]{" + ", ".join(map(str, tensor.flatten().tolist())) + "});\n"
+  print(formatted)
+
+
+def main():
+  net = Net()
+
+  # print out two convolutions and two linear layers
+  printTensor(net.conv1.weight, "conv1")
+  printTensor(net.conv2.weight, "conv2")
+
+  # 8 images, 3 channels, 32 * 32
+  x = torch.randn([2,3,32,32], requires_grad=True)
+  printTensor(x, "input_tensor")
+
+  y = torch.randn([2,6,11,11])
+  printTensor(y, "y_correct")
+
+  out1 = net.conv1(x)
+  out2 = F.relu(out1)
+  out3 = net.conv2(out2)
+  out4 = F.relu(out3)
+  # out4 = net(x)
+  out4.retain_grad()
+  printTensor(out4, "output_tensor")
+
+  out1.register_hook(hook1)
+  out2.register_hook(hook2)
+  out3.register_hook(hook3)
+  out4.register_hook(hook4)
+
+  loss_fcn = nn.MSELoss()
+
+  loss_tensor = loss_fcn(out4, y)
+  printTensor(loss_tensor, "loss_tensor")
+  loss_tensor.backward()
+
+  printTensor(net.conv1.weight.grad, "conv1_grad")
+  printTensor(net.conv2.weight.grad, "conv2_grad")
+  pass
+
+if __name__ == "__main__":
+  main()

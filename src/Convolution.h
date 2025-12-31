@@ -12,13 +12,13 @@ struct Convolution2D {
   const int _out_channels;
   const int _size;
   const int _stride = 1;
-  const int _padding = 1;
+  const int _padding = 0;
   dtype* _dev_data;
   dtype* _host_data;
   bool   _with_relu;
   bool _owns_data;
 
-  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=1);
+  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=0);
   Convolution2D() = delete;
   Convolution2D(const Convolution2D&) = default;
   Convolution2D(Convolution2D&&) = default;

@@ -10,6 +10,8 @@ We will first target the CIFAR10 dataset (downloaded already), which are stored
 
 # Secondary to-do list
   - We could consolidate some of the headers for the unit tests, where the layers are identical
+  - Add helper functions to the convolution/linear structs to correctly calculate the size of output
+      for a given input
 
 
 # Convolutional layers
