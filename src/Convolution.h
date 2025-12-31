@@ -12,12 +12,13 @@ struct Convolution2D {
   const int _out_channels;
   const int _size;
   const int _stride = 1;
+  const int _padding = 1;
   dtype* _dev_data;
   dtype* _host_data;
   bool   _with_relu;
   bool _owns_data;
 
-  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true);
+  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=1);
   Convolution2D() = delete;
   Convolution2D(const Convolution2D&) = default;
   Convolution2D(Convolution2D&&) = default;
@@ -51,8 +52,8 @@ struct Convolution2D {
 };
 
 template <typename dtype>
-inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu, int stride, bool alloc)
-  : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu), _stride(stride), _owns_data(alloc)
+inline Convolution2D<dtype>::Convolution2D(int in_channels, int out_channels, int size, bool with_relu, int stride, bool alloc, int padding)
+  : _in_channels(in_channels), _out_channels(out_channels), _size(size), _with_relu(with_relu), _stride(stride), _owns_data(alloc), _padding(padding)
 {
   if(alloc) {
     _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );

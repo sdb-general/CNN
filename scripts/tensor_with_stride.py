@@ -4,6 +4,10 @@ import torch.nn.functional as F
 
 torch.manual_seed(0)
 
+'''
+This was the generator for the main unit test, but it's since been deleted
+'''
+
 class Net(nn.Module):
   def __init__(self):
     super().__init__()
