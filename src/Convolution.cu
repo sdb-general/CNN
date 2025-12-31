@@ -76,6 +76,8 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
   int bid_x = blockIdx.x; int tid_x = threadIdx.x;
   int bid_y = blockIdx.y; // int tid_y = threadIdx.y;
 
+  const int stride = gradient._stride;
+
   // we want one thread for each point in the gradient tensor.
   // so 6*3*5*5 is 450
 
@@ -107,7 +109,9 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
   
       for (int i=0; i<output_deriv._height; i++) {
         for (int j=0; j<output_deriv._width; j++) {
-          out_val += output_ptr[ i*output_deriv._width + j ] * input_ptr[ (in_x + j) + (in_y + i)*input._width ];
+          int I = in_x + j*stride;
+          int J = in_y + i*stride;
+          out_val += output_ptr[ i*output_deriv._width + j ] * input_ptr[ (I) + (J)*input._width ];
         }
       }
 
@@ -121,17 +125,13 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
 // over-subscribe the threads here. conv should have (in the first instance) 6 in channels and 8 out channels
 // so we should run with one x block per image, and one y block per _in_channel
 //
-// Note each of the passback channels needs to be written to by all of the 
-//
-//
-//
-//
 __global__ void
 Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv, int padding ) {
   // x blocks for subsequent images
   int bid_x = blockIdx.x; int tid_x = threadIdx.x;
 
-  const int size = conv._size;
+  const int size   = conv._size;
+  const int stride = conv._stride;
   
   // y block for each channel of the passback tensor (should be fewer than the loss tensor)
   // i.e., one y block for each in_channel
@@ -149,11 +149,13 @@ Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution
 
       for (int i=0; i<size; i++) {
         for (int j=0; j<size; j++) {
-          bool valid = ((tid_x+j) - padding >= 0) and ((tid_y+i) - padding >= 0)
-                  and  ((tid_x+j) - padding < loss._width) and ((tid_y+i) - padding < loss._height);
+          // we're losing a lot of threads here
+          bool valid = ((tid_x+j) - padding >= 0)                 and ((tid_y+i) - padding >= 0)
+                  and  ((tid_x+j) - padding < loss._width*stride) and ((tid_y+i) - padding < loss._height*stride)
+                  and  ((tid_x+j  - padding) % stride == 0)       and ((tid_y+i  - padding) % stride == 0);
           float val  = valid ?
-            filter[ (size-1-i)*size + (size-1-j) ] * loss_ptr[(tid_y+i-padding)*loss._width+(tid_x+j-padding)]
-            : 0.0; // it was working previously because the loss._width was set correctly
+            filter[ (size-1-i)*size + (size-1-j) ] * loss_ptr[(tid_y+i-padding)/stride*loss._width+(tid_x+j-padding)/stride]
+            : 0.0;
           out_val += val;
         }
       }
@@ -236,7 +238,6 @@ template<>
 Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv, Tensor<float>& gradient) {
   assert(input._num_images == output_deriv._num_images);
   assert(input._channels == _in_channels);
-  assert(_stride == 1);
   assert(gradient._width == _size);
   assert(gradient._num_images == _out_channels);
   assert(gradient._channels == _in_channels);

@@ -30,7 +30,7 @@ class Net(nn.Module):
 def printTensor(tensor, name):
   total_size = len(tensor.flatten().tolist())
   print(f"{name}. Shape {tensor.shape}, total size {total_size}")
-  formatted = "static std::unique_ptr<float[], CustomDeleter>" + name + "(new float[" + str(total_size) + "]{" + ", ".join(map(str, tensor.flatten().tolist())) + "});"
+  formatted = "static std::unique_ptr<float[], CustomDeleter>" + name + "(new float[" + str(total_size) + "]{" + ", ".join(map(str, tensor.flatten().tolist())) + "});\n"
   print(formatted)
 
 def main():

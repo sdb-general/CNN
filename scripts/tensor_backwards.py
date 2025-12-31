@@ -37,7 +37,7 @@ def hook6(grad):
 class Net(nn.Module):
   def __init__(self):
     super().__init__()
-    self.conv1 = nn.Conv2d(3, 6, 5, stride=1, bias=False)
+    self.conv1 = nn.Conv2d(3, 6, 5, stride=3, bias=False)
     self.conv2 = nn.Conv2d(6, 8, 5, stride=1, bias=False)
     self.pool = nn.MaxPool2d(2, 2)
 
@@ -52,7 +52,7 @@ def printTensor(tensor, name):
   # return
   total_size = len(tensor.flatten().tolist())
   print(f"{name}. Shape {tensor.shape}, total size {total_size}")
-  formatted = "static std::unique_ptr<float[], CustomDeleter>" + name + "(new float[" + str(total_size) + "]{" + ", ".join(map(str, tensor.flatten().tolist())) + "});"
+  formatted = "static std::unique_ptr<float[], CustomDeleter>" + name + "(new float[" + str(total_size) + "]{" + ", ".join(map(str, tensor.flatten().tolist())) + "});\n"
   print(formatted)
 
 

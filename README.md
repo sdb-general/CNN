@@ -6,6 +6,7 @@ We will first target the CIFAR10 dataset (downloaded already), which are stored
 
 # Immediate to-do list
   - Unit test for different strides
+  - We drop a lot of threads in the backprop
 
 
 # Convolutional layers
