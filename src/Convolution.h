@@ -37,6 +37,9 @@ struct Convolution2D {
   void RandomFill();
   void Clear();
 
+  // Returns empty tensor, same size as the output should be
+  Tensor<dtype> Like(Tensor<dtype>&) const;
+
   Convolution2D<dtype> Flip();
 
   // for now, drop the return stuff. We just need to calculate the gradients first
@@ -89,4 +92,12 @@ template <typename dtype>
 inline void Convolution2D<dtype>::CopyToHost() {
   assert(_host_data);
   cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
+}
+
+template <typename dtype>
+inline Tensor<dtype> Convolution2D<dtype>::Like(Tensor<dtype>& input) const {
+  int out_width  = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
+  int out_height = 1 + ( input._height + 2*_padding - ( _size-1 ) - 1 ) / _stride;
+
+  return Tensor<dtype>(input._num_images, out_width, out_height, input._channels);
 }

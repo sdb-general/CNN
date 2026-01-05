@@ -251,6 +251,8 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   assert(gradient._channels == _in_channels);
 
   Convolution2D<float> dW(_in_channels, _out_channels, _size, false, _stride, false, _padding);
+  // steal the dev data from the gradient tensor that we pass in. Eventually this will be a member
+  // variable, rather than coming in by reference. But this works for the tests for now
   dW._dev_data = gradient._dev_data;
 
   dim3 blocks(_out_channels, _in_channels, 1);

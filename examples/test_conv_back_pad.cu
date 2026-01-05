@@ -50,12 +50,13 @@ int main () {
   correct_output.Clear();
   y.Clear();
   out1.Clear();
+  out2.Clear();
   k1_grad.Clear();
   k1_grad_actual.Clear();
   k2_grad.Clear();
   k2_grad_actual.Clear();
   loss_tensor1.Clear();
   loss_tensor2.Clear();
-  // loss_tensor3.Clear();
+  loss_tensor3.Clear();
   return 0;
 }

@@ -26,6 +26,8 @@ struct Linear2D{
   void Clear();
   void RandomFill();
 
+  Tensor<dtype> Like(Tensor<dtype>&) const;
+
   Tensor<dtype> Backward(const Tensor<dtype>& input, const Tensor<dtype>& output_deriv, Tensor<dtype>& gradient);
 
   inline size_t totalSize() const { return _in_size*_out_size; }
@@ -49,5 +51,12 @@ inline void Linear2D<dtype>::Clear() {
 template <typename dtype>
 inline void Linear2D<dtype>::CopyToDevice(dtype* src_data) {
   cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
+}
+
+template <typename dtype>
+inline Tensor<dtype> Linear2D<dtype>::Like(Tensor<dtype>& input) const {
+  assert(input._height == 1);
+
+  return Tensor<dtype>(input._num_images, _out_size, 1, input._channels);
 }
 

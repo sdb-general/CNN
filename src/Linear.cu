@@ -6,8 +6,6 @@
 
 template<>
 Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
-  // todo: add in the bit where we relu at the end
-
   // we need to flatten the input
   assert(_in_size == input._width*input._height*input._channels);
 
@@ -46,16 +44,6 @@ void Linear2D<float>::RandomFill() {
   Utils::RandomFill(_dev_data, totalSize());
 }
 
-// this should be dl/gz * input^T
-// so we have alpha = -mu
-// beta = 1
-// but saying that, we need to capture the output
-// so we can pass that back through the network
-
-/**
-We can't update the weights one at a time. We have to average over the batch!
-
-*/
 
 template<>
 Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor<float>& output_deriv, Tensor<float>& gradient) {
@@ -99,7 +87,6 @@ Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor
   // next, we need to propagate the gradients backwards
   for (int im=0; im<input._num_images; im++) {
     //                                      we have getters for all of this stuff now!!
-    // float* input_ptr    = input._dev_data + im*input._width*input._height*input._channels;
     float* deriv_ptr    = output_deriv._dev_data + im*output_deriv._width*output_deriv._height*output_deriv._channels;
     float* backward_ptr = backward._dev_data + im*backward._width*backward._height*backward._channels;
 

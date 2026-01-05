@@ -1,6 +1,8 @@
 #pragma once
 
-#include "Tensor.h"
+// forward declaration
+template <typename dtype>
+struct Tensor;
 
 float MSELoss(const Tensor<float>&, const Tensor<float>&);
 Tensor<float> MSELossDeriv(const Tensor<float>&, const Tensor<float>&);
