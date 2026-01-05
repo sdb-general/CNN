@@ -12,13 +12,13 @@ struct Convolution2D {
   const int _out_channels;
   const int _size;
   const int _stride = 1;
-  const int _padding = 1;
+  const int _padding = 0;
   dtype* _dev_data;
   dtype* _host_data;
   bool   _with_relu;
   bool _owns_data;
 
-  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=1);
+  Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=0);
   Convolution2D() = delete;
   Convolution2D(const Convolution2D&) = default;
   Convolution2D(Convolution2D&&) = default;
@@ -36,6 +36,9 @@ struct Convolution2D {
   void CopyToHost();
   void RandomFill();
   void Clear();
+
+  // Returns empty tensor, same size as the output should be
+  Tensor<dtype> Like(Tensor<dtype>&) const;
 
   Convolution2D<dtype> Flip();
 
@@ -89,4 +92,12 @@ template <typename dtype>
 inline void Convolution2D<dtype>::CopyToHost() {
   assert(_host_data);
   cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
+}
+
+template <typename dtype>
+inline Tensor<dtype> Convolution2D<dtype>::Like(Tensor<dtype>& input) const {
+  int out_width  = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
+  int out_height = 1 + ( input._height + 2*_padding - ( _size-1 ) - 1 ) / _stride;
+
+  return Tensor<dtype>(input._num_images, out_width, out_height, input._channels);
 }

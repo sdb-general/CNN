@@ -1,5 +1,6 @@
 #include "Loss.h"
 #include "Utils.h"
+#include "Tensor.h"
 
 namespace Kernels {
 
