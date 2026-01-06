@@ -24,12 +24,14 @@ namespace Kernels {
 */
 __global__ void
 Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> conv) {
-  // x blocks for subsequent images
-  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
-  /*int bid_y = blockIdx.y;*/ int tid_y = threadIdx.y;
+  // x blocks to cover the whole image
+  int bid_x = blockIdx.x; int tid_x = threadIdx.x + blockDim.x * bid_x ;
+  // y blocks to cover subsequent images
+  int bid_y = blockIdx.y; int tid_y = threadIdx.y + blockDim.y * bid_y;
+  int bid_z = blockIdx.z;
 
-  float* src = input.imageStart(bid_x);
-  float* dst = output.imageStart(bid_x);
+  float* src = input.imageStart(bid_z);
+  float* dst = output.imageStart(bid_z);
 
   const int stride  = conv._stride;
   const int padding = conv._padding;
@@ -41,7 +43,7 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
       for (int ch=0; ch<input._channels; ch++) {
           float* k_channel = conv.filterStart(k, ch);
 
-          float* in_channel_start = input.channelStart(bid_x, ch);
+          float* in_channel_start = input.channelStart(bid_z, ch);
           for (int i=0; i<conv._size; i++) {
             for (int j=0; j<conv._size; j++) {
               int in_x = tid_x*stride + j - padding;
@@ -128,8 +130,6 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
 // over-subscribe the threads here. conv should have (in the first instance) 6 in channels and 8 out channels
 // so we should run with one x block per image, and one y block per _in_channel
 //
-// confusing name here. "padding" is what we used to refer to one less than the size of the convolution...
-//
 __global__ void
 Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv ) {
   // x blocks for subsequent images
@@ -178,11 +178,10 @@ template<>
 Tensor<float>& Convolution2D<float>::operator()( const Tensor<float>& input, Tensor<float>& output ) {
   assert(output._channels == _out_channels);
 
-  // todo - add assertions to check that output is the correct size
-
-  dim3 blocks(input._num_images, 1, 1);
+  // assumes the image is square
+  dim3 blocks(1 + output._width/8, 1 + output._width/8, input._num_images);
   // TODO: Make this the smallest multiple of 8 bigger than the input width
-  dim3 threads(32,32,1);
+  dim3 threads(8,8,1);
 
   Kernels::Convolution2D<<<blocks, threads>>>(input, output, *this);
   cudaDeviceSynchronize();
@@ -249,6 +248,7 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   assert(gradient._width == _size);
   assert(gradient._num_images == _out_channels);
   assert(gradient._channels == _in_channels);
+  assert(input._width <= 32);
 
   Convolution2D<float> dW(_in_channels, _out_channels, _size, false, _stride, false, _padding);
   // steal the dev data from the gradient tensor that we pass in. Eventually this will be a member
