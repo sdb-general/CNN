@@ -103,6 +103,11 @@ void Tensor<float>::Print() const {
 };
 
 template<>
+void Tensor<float>::RandomFill() {
+  Utils::RandomFill(_dev_data, totalSize());
+}
+
+template<>
 void Tensor<float>::Zero() {
   float* ptr = _dev_data;
   auto fcn = [ptr] __device__ (int idx) { ptr[idx] = 0.0; };

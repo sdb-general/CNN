@@ -7,8 +7,8 @@ set(TARGET_NAMES
   test_conv_back_pad
   test_conv_large
   pure_large_conv
+  test_conv_back_pad_large
 )
-
 
 # Loop over each target name in the list
 foreach(TARGET_NAME ${TARGET_NAMES})
