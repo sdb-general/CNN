@@ -21,6 +21,13 @@ namespace Kernels {
       - This approach could benefit from a switch to storing channel-first (i.e. not how we
         currently do it).
       - We should handle that way after we've finished correctness
+      
+  TODO: can we write 
+    int bid_y = blockIdx.y; int tid_y = threadIdx.y + blockDim.y * bid_y;
+    instead? So that we can use the y blocks elsewhere?
+
+    Answer - No! This would obviously double up in some areas, for instance with
+    thread (0,1,0) and thread (1,0,0)
 */
 __global__ void
 Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> conv) {
@@ -130,28 +137,31 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
 // over-subscribe the threads here. conv should have (in the first instance) 6 in channels and 8 out channels
 // so we should run with one x block per image, and one y block per _in_channel
 //
+// One large, flattened x block to cover the whole image, one y block per channel and finally
+// one z block per image!
 __global__ void
 Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv ) {
-  // x blocks for subsequent images
-  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
+  // using flat x blocks to cover the whole image
+  int bid_x = blockIdx.x;
+  int tid_x = (threadIdx.x + blockDim.x * bid_x) % passback._width;
+  int tid_y = (threadIdx.x + blockDim.x * bid_x) / passback._width;
 
   const int size     = conv._size;
   const int stride   = conv._stride;
   const int conv_pad = conv._size - 1 - conv._padding;
   
-  // y block for each channel of the passback tensor (should be fewer than the loss tensor)
-  // i.e., one y block for each in_channel
-  int bid_y = blockIdx.y; int tid_y = threadIdx.y;
+  // one of these per image
+  int bid_y = blockIdx.y; int bid_z = blockIdx.z;
 
   // where are we writing to?
-  float* dst = passback.channelStart(bid_x, bid_y);
+  float* dst = passback.channelStart(bid_z, bid_y);
 
   if (tid_x < passback._width and tid_y < passback._height) {
     float out_val = 0.;
 
     for (int o_ch=0; o_ch<conv._out_channels; o_ch++) {
       float* filter   = conv.filterStart(o_ch, bid_y);
-      float* loss_ptr = loss.channelStart(bid_x, o_ch);
+      float* loss_ptr = loss.channelStart(bid_z, o_ch);
 
       for (int i=0; i<size; i++) {
         for (int j=0; j<size; j++) {
@@ -248,7 +258,6 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   assert(gradient._width == _size);
   assert(gradient._num_images == _out_channels);
   assert(gradient._channels == _in_channels);
-  assert(input._width <= 32);
 
   Convolution2D<float> dW(_in_channels, _out_channels, _size, false, _stride, false, _padding);
   // steal the dev data from the gradient tensor that we pass in. Eventually this will be a member
@@ -266,7 +275,9 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
 
   Tensor<float> passback = input.Like();
 
-  dim3 blocks2(input._num_images, this->_in_channels, 1);
+  // One flattened x block to cover the whole image, one y block per channel and finally
+  // one z block per image
+  dim3 blocks2(1+input._width*input._height/32, this->_in_channels, input._num_images);
   dim3 threads2(32,32,1);
   Kernels::Convolution2DBackprop<<<blocks2, threads2>>>( output_deriv, passback, *this );
   cudaDeviceSynchronize();
