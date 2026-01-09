@@ -80,6 +80,11 @@ void Tensor<float>::Zero() {
   Utils::LambdaKernel1DWrapper(fcn, totalSize());
 }
 
+template<>
+void Tensor<float>::RandomFill() {
+  Utils::RandomFill(_dev_data, totalSize());
+}
+
 namespace Kernels{
 __global__ void Pad( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, int pad_size, Tensor<float> tensor ) {
   int bid_x = blockIdx.x;  int bid_y = blockIdx.y;

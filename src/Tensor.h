@@ -34,6 +34,7 @@ public:
   void CopyToHost();
   void Pad(int pad_size);
   void Zero();
+  void RandomFill();
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
