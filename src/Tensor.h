@@ -23,7 +23,6 @@ public:
   dtype* _host_data = nullptr;
   dtype* _dev_data = nullptr;
 
-public:
   Tensor() = delete;
   Tensor(const Tensor<dtype>& other) = default;
   Tensor(int num_images, int width, int height, int channels, bool alloc=true, bool pad=false);
@@ -157,3 +156,16 @@ inline void Tensor<dtype>::Resize(int width, int height, int channels) {
   _height   = height;
   _channels = channels;
 }
+
+
+/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
+/*                       Alternate Tensor, channels first!!!                                      */
+/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
+
+// let's just make it inherit from the Tensor<float>, since I don't plan to implement the other kind
+// anyway
+// We need to take an existing tensor and re-jig it so that each pixel for each channel is stored
+// sequentially. Maybe this will be faster.
+class TensorSoA : public Tensor<float> {
+
+};
