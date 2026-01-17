@@ -1,3 +1,4 @@
+#include <curand_kernel.h>
 #include "Tensor.h"
 
 static __global__ void Compare(float* a, float* b, bool* output, int total_size) {
@@ -27,6 +28,28 @@ static __global__ void Compare(float* a, float* b, bool* output, int total_size)
       lOutput &= array[i];
 
     output[bid_x] = lOutput;
+  }
+}
+
+// The intention here is that we do random fill on a tensor, but make sure
+// that the padded regions (ie the "rest" of the rows) are left to be 0
+__global__ void RandomFillWithPadding(float* dev_data, int width, int padded_width, int height, int seed, int totalSize) {
+  int tid = blockIdx.x * blockDim.x + threadIdx.x;
+  if (tid < totalSize) {
+    curandStatePhilox4_32_10_t state;
+    curand_init(seed, tid, 0, &state);
+    float rand = 0.02f * ( curand_uniform(&state) - 0.5f );
+
+    // How far beyond the start of a padded image are we?
+    int image_location = tid % ( padded_width * height );
+
+    // Not done yet. Are we in one of the padding columns?
+    int row_location = image_location % padded_width;
+
+    // Are we in the padded region?
+    bool valid = row_location < width;
+
+    dev_data[tid] = valid ? rand : 0.0f;
   }
 }
 
@@ -82,7 +105,15 @@ void Tensor<float>::Zero() {
 
 template<>
 void Tensor<float>::RandomFill() {
-  Utils::RandomFill(_dev_data, totalSize());
+  static int static_seed = 0; static_seed++;
+  if (_pad) {
+    dim3 blocks(totalSize()/64 + 1, 1, 1);
+    dim3 threads(64, 1, 1);
+    RandomFillWithPadding<<<blocks, threads>>>(_dev_data, _width, _width_padding, _height, static_seed, totalSizePadded());
+    cudaDeviceSynchronize();
+  }
+  else
+    Utils::RandomFill(_dev_data, totalSize());
 }
 
 namespace Kernels{
@@ -109,6 +140,8 @@ __global__ void Pad( float* __restrict__ old_dev_data, float* __restrict__ new_d
 
 }
 
+// This is redundant!!! We shouldn't need to do this. Better instead to just
+// "not load" the data when we are performing the convolution...
 template<>
 void Tensor<float>::Pad( int pad_size ) {
   assert(_width <= 28);

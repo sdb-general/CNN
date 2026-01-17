@@ -3,12 +3,15 @@
 #include "Tensor.h"
 
 namespace Kernels{
-__global__ void RandomFill(float* dev_array, int size, int seed, curandState* states) {
+__global__ void RandomFill(float* dev_array, int size, int seed) {
   int tid = blockIdx.x * blockDim.x + threadIdx.x;
   if (tid<size) {
     // init first
-    curand_init(seed, tid, 0, &states[tid]);
-    dev_array[tid] = 0.02f * ( curand_uniform(&states[tid]) - 0.5f );
+    
+    // Note there is a float4 version float4 r = curand_uniform4(&state);
+    curandStatePhilox4_32_10_t state;
+    curand_init(seed, tid, 0, &state);
+    dev_array[tid] = 0.02f * ( curand_uniform(&state) - 0.5f );
   }
 }
 
@@ -37,16 +40,10 @@ void Utils::RandomFill(float* dev_array, int size, int seed) {
   // hack to make sure that we get different stuff from supplying 0
   if (seed==0) seed += static_seed++;
 
-  // Setup
-  curandState* dStates;
-  cudaMalloc((void **)&dStates, sizeof(curandState) * size);
-
   dim3 blocks(size/64 + 1, 1, 1);
   dim3 threads(64, 1, 1);
-  Kernels::RandomFill<<<blocks, threads>>>(dev_array, size, seed, dStates);
+  Kernels::RandomFill<<<blocks, threads>>>(dev_array, size, seed);
   cudaDeviceSynchronize();
-
-  cudaFree(dStates);
 }
 
 void Utils::GetRemainingMemory() {

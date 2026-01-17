@@ -16,7 +16,6 @@ public:
   int _batch_size = -1;
   const bool _pad;
   const int _width_padding;
-  const int _height_padding;
 
   bool _fast_matvec;
 
@@ -55,7 +54,7 @@ public:
   inline size_t __host__ __device__ imageSize()   const { return _width * _height; }
   inline size_t __host__ __device__ channelSize() const { return _channels * imageSize(); }
   inline size_t __host__ __device__ totalSize()   const { return _num_images * _width * _height * _channels; }
-  inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * (_width+_width_padding) * (_height+_height_padding) * _channels; }
+  inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * _width_padding * _height * _channels; }
 
   inline dtype* __host__ __device__
     imageStart(size_t index) const { return _dev_data + index * _channels * _width * _height; }
@@ -68,12 +67,18 @@ public:
 template <typename dtype>
 inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad)
   : _num_images(num_images), _width(width), _height(height), _channels(channels), _pad(pad),
-    _width_padding(PadToBoundary(width)), _height_padding(PadToBoundary(height))
+    _width_padding(PadToBoundary(width))
 {
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
   #ifdef Debug
   std::cout << "Constructing Tensor at " << std::hex << (void*)this << std::dec << "\n";
   #endif
+
+  if (alloc and pad) {
+    _dev_data = Utils::GetDeviceArray<dtype>( totalSizePadded() );
+    return; // make sure we only allocate once
+  }
+  
   // allocate enough space for all of them
   if (alloc) {
     _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
