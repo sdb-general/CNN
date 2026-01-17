@@ -33,9 +33,7 @@ struct Convolution2D {
 
   // additional version to use the faster smem kernel
   Tensor<dtype>& FastConv( const Tensor<dtype>& in, Tensor<dtype>& out );
-  // This one doesn't use the dynamic smem array.
-  Tensor<dtype>& FastConvTake2( const Tensor<dtype>& in, Tensor<dtype>& out );
-  
+
   void CopyToDevice(dtype* data);
   void CopyToDevice();
   void CopyToHost();

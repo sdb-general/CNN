@@ -7,7 +7,7 @@
 // hijacking this test for verification (for now);
 
 int main() {
-  Convolution2D<float> k1(3,6,5,false,2);
+  Convolution2D<float> k1(6,16,5,false,2);
   k1.RandomFill();
   // Tensor<float> k1_grad(6,5,5,3);
 
@@ -19,19 +19,16 @@ int main() {
   int stride = 2; int size = 5;
   int out_size   = 32;
   int input_size = size + (out_size-1)*stride;
-  Tensor<float> input(1, input_size, input_size, 3);
+  Tensor<float> input(32, input_size, input_size, 6);
   input.RandomFill();
 
   Tensor<float> out1 = k1(input);
   // try again with the other version
-  Tensor<float> out_alt        = out1.Like();
-  Tensor<float> out_alt_take_2 = out1.Like();
+  Tensor<float> out_alt = out1.Like();
 
   k1.FastConv(input, out_alt);
-  k1.FastConvTake2(input, out_alt_take_2);
 
-  assert(out_alt        == out1);
-  assert(out_alt_take_2 == out1);
+  assert(out_alt == out1);
 
   // push it backwards
   // Tensor<float> y = out2.Like();
@@ -52,6 +49,4 @@ int main() {
   // loss_tensor1.Clear();
   // loss_tensor2.Clear();
   // loss_tensor3.Clear();
-
-  out_alt.Clear();
 }
