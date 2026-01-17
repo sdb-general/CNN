@@ -8,6 +8,7 @@ set(TARGET_NAMES
   test_conv_large
   pure_large_conv
   test_conv_back_pad_large
+  test_alternate_conv
 )
 
 # Loop over each target name in the list

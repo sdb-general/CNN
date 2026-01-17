@@ -41,3 +41,7 @@ use `set cuda break_on_launch application` to always get a breakpoint in the cud
   - when the images are large enough, we may have to move data between host and device
       to prevent running out of device memory
   - Do we gain performance by explicitly marking every tensor device array as `__restrict__`?
+
+  - We can declare template specialisations in the header file, so we can write specialised kernels for 
+      parameters like stride and input width without having to write a really longer header!! The 
+			implementations can all go in the source files!!

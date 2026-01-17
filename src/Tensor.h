@@ -65,6 +65,8 @@ public:
     { return imageStart(image_index) + imageSize() * channel_index; }
 };
 
+// TODO: I think we only want to pad the width, not the height. That's sufficient to make sure our images
+// are cache line aligned
 template <typename dtype>
 inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad)
   : _num_images(num_images), _width(width), _height(height), _channels(channels), _pad(pad),

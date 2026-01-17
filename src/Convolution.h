@@ -30,6 +30,11 @@ struct Convolution2D {
   Tensor<dtype>& operator()( const Tensor<dtype>& in, Tensor<dtype>& out );
   // Returns freshly created one
   Tensor<dtype>  operator()( const Tensor<dtype>& in );
+
+  // additional version to use the faster smem kernel
+  Tensor<dtype>& FastConv( const Tensor<dtype>& in, Tensor<dtype>& out );
+  // This one doesn't use the dynamic smem array.
+  Tensor<dtype>& FastConvTake2( const Tensor<dtype>& in, Tensor<dtype>& out );
   
   void CopyToDevice(dtype* data);
   void CopyToDevice();
@@ -42,7 +47,6 @@ struct Convolution2D {
 
   Convolution2D<dtype> Flip();
 
-  // for now, drop the return stuff. We just need to calculate the gradients first
   Tensor<dtype> Backward(Tensor<dtype>& input, Tensor<dtype>& output_deriv, Tensor<dtype>& gradient);
 
   inline size_t totalSize() const {return _in_channels * _out_channels * _size * _size;}
