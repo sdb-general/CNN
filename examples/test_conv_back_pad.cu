@@ -9,22 +9,22 @@ int main () {
   k1.CopyToDevice(conv1.get());
 
   // gradients
-  Tensor<float> k1_grad(4,5,5,3);
-  Tensor<float> k1_grad_actual(4,5,5,3); k1_grad_actual.CopyToDevice(conv1_grad.get());
+  Tensor<float> k1_grad(4,5,5,3, true, false);
+  Tensor<float> k1_grad_actual(4,5,5,3, true, false); k1_grad_actual.CopyToDevice(conv1_grad.get());
 
   Convolution2D<float> k2(4,6,5,true,3,true,2);
   k2.CopyToDevice(conv2.get());
-  Tensor<float> k2_grad(6,5,5,4);
-  Tensor<float> k2_grad_actual(6,5,5,4); k2_grad_actual.CopyToDevice(conv2_grad.get());
+  Tensor<float> k2_grad(6,5,5,4, true, false);
+  Tensor<float> k2_grad_actual(6,5,5,4, true, false); k2_grad_actual.CopyToDevice(conv2_grad.get());
 
-  Tensor<float> input(2, 32,32,3);
+  Tensor<float> input(2, 32,32,3, true, false);
   input.CopyToDevice(input_tensor.get());
 
-  Tensor<float> correct_output(2,11,11,6);
+  Tensor<float> correct_output(2,11,11,6, true, false);
   correct_output.CopyToDevice(output_tensor.get());
 
   // "desired" output
-  Tensor<float> y(2,11,11,6);
+  Tensor<float> y(2,11,11,6, true, false);
   y.CopyToDevice(y_correct.get());
 
   // Now convolute

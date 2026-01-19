@@ -31,6 +31,9 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
   const int stride  = conv._stride;
   const int padding = conv._padding;
 
+  int in_width  = (input._pad)  ? input._width_padding  : input._width;
+  int out_width = (output._pad) ? output._width_padding : output._width;
+
   // for now, assume we're over-subscribed in terms of threads
   if ( tid_x < output._width && tid_y < output._height ) {
     for (int k=0; k<output._channels; k++) {
@@ -43,9 +46,10 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
             for (int j=0; j<conv._size; j++) {
               int in_x = tid_x*stride + j - padding;
               int in_y = tid_y*stride + i - padding;
+              //                                             this comparison is correct, even for padded version!
               bool valid = ( in_y < input._height and in_x < input._width )
                        and ( in_y >= 0            and in_x >= 0 );
-              float val = valid ? in_channel_start[(in_y) * input._width + in_x] : 0.0f;
+              float val = valid ? in_channel_start[(in_y) * in_width + in_x] : 0.0f;
 
               out_val += k_channel[i*conv._size+j] * val;
             }
@@ -53,10 +57,10 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
       }
       if (conv._with_relu)
         // write
-        dst[tid_y*output._width + tid_x + k*output._width * output._height] = (out_val>0) ? out_val : 0;
+        dst[tid_y*out_width + tid_x + k*out_width * output._height] = (out_val>0) ? out_val : 0;
       else
         // write
-        dst[tid_y*output._width + tid_x + k*output._width * output._height] = out_val;
+        dst[tid_y*out_width + tid_x + k*out_width * output._height] = out_val;
     }
   }
 }
@@ -267,7 +271,7 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
   int out_width  = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
   int out_height = 1 + ( input._height + 2*_padding - ( _size-1 ) - 1 ) / _stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, _out_channels);
+  Tensor<float> output(input._num_images, out_width, out_height, _out_channels, true, input._pad);
 
   // Call the other overload
   this->operator()(input, output);
@@ -343,6 +347,7 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   assert(gradient._width == _size);
   assert(gradient._num_images == _out_channels);
   assert(gradient._channels == _in_channels);
+  assert(!input._pad);
 
   Convolution2D<float> dW(_in_channels, _out_channels, _size, false, _stride, false, _padding);
   // steal the dev data from the gradient tensor that we pass in. Eventually this will be a member

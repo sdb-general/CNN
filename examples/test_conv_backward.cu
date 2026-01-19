@@ -9,16 +9,16 @@
 int main() {
   Convolution2D<float> k1(3,6,5, true);
   k1.CopyToDevice(conv1.get());
-  Tensor<float> k1_grad(6, 5, 5, 3);
-  Tensor<float> k1_grad_actual(6, 5, 5, 3); k1_grad_actual.CopyToDevice(conv1_grad.get());
+  Tensor<float> k1_grad(6, 5, 5, 3, true, false);
+  Tensor<float> k1_grad_actual(6, 5, 5, 3, true, false); k1_grad_actual.CopyToDevice(conv1_grad.get());
 
 
   Convolution2D<float> k2(6,8,5,true);
   k2.CopyToDevice(conv2.get());
-  Tensor<float> k2_grad(8, 5, 5, 6);
-  Tensor<float> k2_grad_actual(8, 5, 5, 6); k2_grad_actual.CopyToDevice(conv2_grad.get());
+  Tensor<float> k2_grad(8, 5, 5, 6, true, false);
+  Tensor<float> k2_grad_actual(8, 5, 5, 6, true, false); k2_grad_actual.CopyToDevice(conv2_grad.get());
 
-  Tensor<float> input(2, 32,32,3);
+  Tensor<float> input(2, 32,32,3, true, false);
   input.CopyToDevice(input_tensor.get());
 
   Tensor<float> out1    = k1(input);
@@ -28,19 +28,19 @@ int main() {
   Tensor<float> argmax3 = out3.Like();
   Tensor<float> out4    = MaxPool2D(out3, argmax3);
 
-  Tensor<float> expected_output(2,5,5,8);
+  Tensor<float> expected_output(2,5,5,8, true, false);
   expected_output.CopyToDevice(output_tensor.get());
 
-  Tensor<float> y(2,5,5,8);
+  Tensor<float> y(2,5,5,8, true, false);
   y.CopyToDevice(y_correct.get());
 
-  Tensor<float> t_grad_after_k2(2,14,14,6);
+  Tensor<float> t_grad_after_k2(2,14,14,6, true, false);
   t_grad_after_k2.CopyToDevice(grad_after_k2.get());
   
-  Tensor<float> t_grad_before_k2(2,10,10,8);
+  Tensor<float> t_grad_before_k2(2,10,10,8, true, false);
   t_grad_before_k2.CopyToDevice(grad_before_k2.get()); t_grad_before_k2.CopyToHost();
   
-  Tensor<float> t_grad_before_pool(2,5,5,8);
+  Tensor<float> t_grad_before_pool(2,5,5,8, true, false);
   t_grad_before_pool.CopyToDevice(grad_before_pool.get());
 
   assert(expected_output == out4);

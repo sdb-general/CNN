@@ -69,7 +69,9 @@ bool Tensor<float>::operator==(const Tensor<float>& other) {
     return false;
   }
 
-  int num_blocks = totalSize() / 1024 + 1;
+  int total_size = (_pad) ? totalSizePadded() : totalSize();
+
+  int num_blocks = total_size / 1024 + 1;
 
   // host array for it
   bool* h_bool = new bool[num_blocks];
@@ -77,7 +79,7 @@ bool Tensor<float>::operator==(const Tensor<float>& other) {
   // device version
   bool* d_bool = Utils::GetDeviceArray<bool>(num_blocks);
 
-  Compare<<<num_blocks,1024>>>( this->_dev_data, other._dev_data, d_bool, totalSize() );
+  Compare<<<num_blocks,1024>>>( this->_dev_data, other._dev_data, d_bool, total_size );
 
   cudaErrorCheck( cudaDeviceSynchronize() );
 

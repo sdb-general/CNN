@@ -18,7 +18,7 @@ static void Print(Tensor<float>& tensor, int row_width) {
 }
 
 int main() {
-  Tensor<float> ten(8, 56, 56, 5);
+  Tensor<float> ten(8, 56, 56, 5, true, false);
   ten.RandomFill();
   ten.CopyToHost();
 

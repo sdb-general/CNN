@@ -7,13 +7,13 @@
 int main() {
   Convolution2D<float> k1(3,6,5,false,4);
   k1.RandomFill();
-  Tensor<float> k1_grad(6,5,5,3);
+  Tensor<float> k1_grad(6,5,5,3, true, false);
 
   Convolution2D<float> k2(6,16,5,false,2);
   k2.RandomFill();
-  Tensor<float> k2_grad(16,5,5,6);
+  Tensor<float> k2_grad(16,5,5,6, true, false);
 
-  Tensor<float> input(32, 256, 256, 3);
+  Tensor<float> input(32, 256, 256, 3, true, false);
   input.RandomFill();
 
   Tensor<float> out1 = k1(input);

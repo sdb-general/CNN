@@ -66,7 +66,8 @@ Tensor<float>& Linear2D<float>::FastMatVec( const Tensor<float>& input, Tensor<f
 
 template<>
 Tensor<float> Linear2D<float>::FastMatVec( const Tensor<float>& input ) {
-  Tensor<float> output(input._num_images, _out_size, 1, 1);
+  assert(!input._pad);
+  Tensor<float> output(input._num_images, _out_size, 1, 1, true, input._pad);
 
   // call the other overload
   this->FastMatVec( input, output );
@@ -76,6 +77,7 @@ Tensor<float> Linear2D<float>::FastMatVec( const Tensor<float>& input ) {
 
 template<>
 Tensor<float>& Linear2D<float>::operator()(const Tensor<float>& input, Tensor<float>& output) {
+  assert(!input._pad and !output._pad);
 
   // TODO: re-introduce the assert!!!
 
@@ -109,10 +111,11 @@ Tensor<float>& Linear2D<float>::operator()(const Tensor<float>& input, Tensor<fl
 template<>
 Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
   // we need to flatten the input
+  assert(!input._pad);
   assert(_in_size == input._width*input._height*input._channels);
 
   // 1 (wide) column, flattened. 1 channel
-  Tensor<float> output(input._num_images, _out_size, 1, 1);
+  Tensor<float> output(input._num_images, _out_size, 1, 1, true, input._pad);
 
   // call the other overload
   this->operator()(input, output);
@@ -132,6 +135,7 @@ Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor
   assert(input._width == _in_size);
   assert(gradient._width  == _in_size);
   assert(gradient._height == _out_size);
+  assert(!input._pad);
 
   cublasHandle_t handle; cublasCreate(&handle);
 
@@ -161,7 +165,7 @@ Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor
 
   }
 
-  Tensor<float> backward(input._num_images, _in_size, 1, 1);
+  Tensor<float> backward(input._num_images, _in_size, 1, 1, true, input._pad);
 
   beta = 0.0;
 

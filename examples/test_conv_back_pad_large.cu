@@ -8,17 +8,17 @@ int main () {
   k1.RandomFill();
 
   // gradients
-  Tensor<float> k1_grad(8,5,5,3);
+  Tensor<float> k1_grad(8,5,5,3, true, false);
 
   Convolution2D<float> k2(8,16,5,true,3,true,2);
   k2.RandomFill();
-  Tensor<float> k2_grad(16,5,5,8);
+  Tensor<float> k2_grad(16,5,5,8, true, false);
 
-  Tensor<float> input(64,32,32,3);
+  Tensor<float> input(64,32,32,3, true, false);
   input.RandomFill();
 
   // "desired" output
-  Tensor<float> y(64,3,3,16);
+  Tensor<float> y(64,3,3,16, true, false);
   y.RandomFill();
 
   // Now convolute

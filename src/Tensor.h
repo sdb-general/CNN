@@ -24,7 +24,7 @@ public:
 
   Tensor() = delete;
   Tensor(const Tensor<dtype>& other) = default;
-  Tensor(int num_images, int width, int height, int channels, bool alloc=true, bool pad=false);
+  Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad);
   __host__ __device__ ~Tensor() {}
   Tensor(Tensor<dtype>&&) = default;
   Tensor<dtype>& operator=(Tensor<dtype>&& other);

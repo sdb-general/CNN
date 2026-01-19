@@ -113,13 +113,14 @@ MaxPool2DLoss(Tensor<float> original_input, Tensor<float> output_losses, Tensor<
 template<>
 Tensor<float> MaxPool2D(Tensor<float>& input) {
   assert(input._width == input._height);
+  assert(!input._pad);
 
   const int stride = 2;
   const int size   = 2;
   int out_width  = 1 + ( input._width  - ( size-1 ) - 1 ) / stride;
   int out_height = 1 + ( input._height - ( size-1 ) - 1 ) / stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, input._channels);
+  Tensor<float> output(input._num_images, out_width, out_height, input._channels, true, input._pad);
 
   // launch 1 x block per image, 1 y block per channel
   dim3 blocks(input._num_images, input._channels, 1);
@@ -134,13 +135,14 @@ Tensor<float> MaxPool2D(Tensor<float>& input) {
 template<>
 Tensor<float> MaxPool2D(Tensor<float>& input, Tensor<float>& argmaxes) {
   assert(input._width == input._height);
+  assert(!input._pad);
 
   const int stride = 2;
   const int size   = 2;
   int out_width  = 1 + ( input._width  - ( size-1 ) - 1 ) / stride;
   int out_height = 1 + ( input._height - ( size-1 ) - 1 ) / stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, input._channels);
+  Tensor<float> output(input._num_images, out_width, out_height, input._channels, true, input._pad);
 
   // launch 1 x block per image, 1 y block per channel
   dim3 blocks(input._num_images, input._channels, 1);

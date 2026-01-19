@@ -60,7 +60,7 @@ void Utils::GetRemainingMemory() {
 template<>
 Tensor<float> Utils::ReduceOverBatch(Tensor<float>& input) {
   assert(input._num_images > 1);
-  Tensor<float> output(1, input._width, input._height, input._channels);
+  Tensor<float> output(1, input._width, input._height, input._channels, true, input._pad);
 
   // load enough blocks to get the one image
   dim3 blocks( input.channelSize() / 1024  + 1, 1, 1 );

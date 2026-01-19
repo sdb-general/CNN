@@ -19,7 +19,7 @@ int main() {
   int stride = 2; int size = 5;
   int out_size   = 32;
   int input_size = size + (out_size-1)*stride;
-  Tensor<float> input(32, input_size, input_size, 6);
+  Tensor<float> input(32, input_size, input_size, 6, true, false);
   input.RandomFill();
 
   Tensor<float> out1 = k1(input);

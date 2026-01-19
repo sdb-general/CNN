@@ -8,7 +8,7 @@
 #include "Utils.h"
 
 int main() {
-  Tensor<float> input(15, 12*32, 1, 1);
+  Tensor<float> input(15, 12*32, 1, 1, true, false);
   Utils::RandomFill( input._dev_data, input.totalSize() );
 
   Linear2D<float> linear(12*32, 5*32);

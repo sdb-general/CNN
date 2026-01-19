@@ -8,21 +8,21 @@
 int main() {
   Convolution2D<float> k1(2,3,5, false);
   k1.CopyToDevice(conv1.get());
-  Tensor<float> k1_grad(3,5,5,2);
-  Tensor<float> k1_grad_actual(3,5,5,2); k1_grad_actual.CopyToDevice(conv1_grad.get());
+  Tensor<float> k1_grad(3,5,5,2, true, false);
+  Tensor<float> k1_grad_actual(3,5,5,2, true, false); k1_grad_actual.CopyToDevice(conv1_grad.get());
 
   Convolution2D<float> k2(3,4,5,false,2);
   k2.CopyToDevice(conv2.get());
-  Tensor<float> k2_grad(4,5,5,3);
-  Tensor<float> k2_grad_actual(4,5,5,3); k2_grad_actual.CopyToDevice(conv2_grad.get());
+  Tensor<float> k2_grad(4,5,5,3, true, false);
+  Tensor<float> k2_grad_actual(4,5,5,3, true, false); k2_grad_actual.CopyToDevice(conv2_grad.get());
 
-  Tensor<float> input(2,76,76,2);
+  Tensor<float> input(2,76,76,2, true, false);
   input.CopyToDevice(input_tensor.get());
 
   Tensor<float> out1 = k1(input);
   Tensor<float> out2 = k2(out1);
 
-  Tensor<float> expected_output(2,34,34,4);
+  Tensor<float> expected_output(2,34,34,4, true, false);
   expected_output.CopyToDevice(output_tensor.get());
 
   assert(expected_output == out2);
