@@ -14,7 +14,7 @@ public:
   int _height;
   int _channels;
   int _batch_size = -1;
-  const bool _pad;
+  bool _pad;
   const int _width_padding;
 
   bool _fast_matvec;
@@ -35,7 +35,8 @@ public:
   void Clear();
   void CopyToDevice(dtype* data);
   void CopyToHost();
-  void Pad(int pad_size);
+  void Pad();
+  void Unpad();
   void Zero();
   void RandomFill();
 
@@ -51,13 +52,13 @@ public:
   void Resize(int rows, int cols, int channels);
 
   // helper functions
-  inline size_t __host__ __device__ imageSize()   const { return _width * _height; }
+  inline size_t __host__ __device__ imageSize()   const { return (_pad) ? _width_padding*_height : _width * _height; }
   inline size_t __host__ __device__ channelSize() const { return _channels * imageSize(); }
   inline size_t __host__ __device__ totalSize()   const { return _num_images * _width * _height * _channels; }
   inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * _width_padding * _height * _channels; }
 
   inline dtype* __host__ __device__
-    imageStart(size_t index) const { return _dev_data + index * _channels * _width * _height; }
+    imageStart(size_t index) const { return (_pad) ? _dev_data + index * _channels * _width_padding * _height : _dev_data + index * _channels * _width * _height; }
 
   inline dtype* __host__ __device__
     channelStart(size_t image_index, size_t channel_index) const
@@ -117,13 +118,22 @@ inline void Tensor<dtype>::Clear() {
 template <typename dtype>
 // TODO: this blindly fetches the next lot of data with no bounds checking
 inline void Tensor<dtype>::CopyToDevice(dtype* src_data) {
+  assert(!_pad);
   cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
 }
 
 template <typename dtype>
 inline void Tensor<dtype>::CopyToHost() {
-  if (!_host_data) _host_data = new dtype[totalSize()];
-  cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
+  // device data should be the single point of truth
+  if (_host_data) delete[] _host_data;
+  if (_pad) {
+    _host_data = new dtype[totalSizePadded()];
+    cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSizePadded()*sizeof(dtype), cudaMemcpyDeviceToHost);
+  }
+  else {
+    _host_data = new dtype[totalSize()];
+    cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
+  }
 }
 
 // we can't store activations from the entire dataset in its forward pass,
@@ -151,7 +161,7 @@ inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(int batch_id) {
 
 template <typename dtype>
 inline Tensor<dtype> Tensor<dtype>::Like() const {
-  return Tensor<dtype>(_num_images, _width, _height, _channels);
+  return Tensor<dtype>(_num_images, _width, _height, _channels, true, _pad);
 }
 
 template <typename dtype>

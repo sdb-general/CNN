@@ -56,13 +56,19 @@ __global__ void RandomFillWithPadding(float* dev_data, int width, int padded_wid
 template<>
 bool Tensor<float>::operator==(const Tensor<float>& other) {
   if (_width!=other._width or _height!=other._height) {
-    std::cout << "wrong width or height\n";
+    std::cerr << "wrong width or height\n";
     return false;
   }
   if (_channels!=other._channels) {
-    std::cout << "wrong channels\n";
+    std::cerr << "wrong channels\n";
     return false;
   }
+
+  if (_pad != other._pad) {
+    std::cerr << "Different padding\n";
+    return false;
+  }
+
   int num_blocks = totalSize() / 1024 + 1;
 
   // host array for it
@@ -117,49 +123,88 @@ void Tensor<float>::RandomFill() {
 }
 
 namespace Kernels{
-__global__ void Pad( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, int pad_size, Tensor<float> tensor ) {
-  int bid_x = blockIdx.x;  int bid_y = blockIdx.y;
-  int tid_x = threadIdx.x; int tid_y = threadIdx.y;
+__global__ void PadToCacheLine( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, Tensor<float> tensor ) {
+  // x blocks cover the images. y blocks cover the channels.
+  // calculate offset to start
+  float* src = old_dev_data
+    + blockIdx.x*tensor._channels*tensor._width*tensor._height // image offset
+    + blockIdx.y*tensor._width*tensor._height;                 // channel offset
 
-  if (tid_x < tensor._width and tid_y < tensor._height) {
-    new_dev_data[
-      bid_x*tensor._channels*(2*pad_size+tensor._width)*(2*pad_size+tensor._height) + // image start
-      bid_y*(2*pad_size+tensor._width)*(2*pad_size+tensor._height) +                  // channel start
-      pad_size*(2*pad_size+tensor._width) +                                           // skip past pad_size rows
-      pad_size +                                                                      // skip past pad_size cols
-      tid_y*(2*pad_size+tensor._width) + tid_x                                        // finally, offset to the actual pixel
-    ] = old_dev_data[
-      bid_x*tensor._channels*tensor._width*tensor._height + // image start
-      bid_y*tensor._width*tensor._height +                  // channel start
-      tid_y*tensor._width + tid_x
-    ];
+  float* dst = new_dev_data
+    + blockIdx.x*tensor._channels*tensor._width_padding*tensor._height // image offset
+    + blockIdx.y*tensor._width_padding*tensor._height;                 // channel offset
 
+  int tid = threadIdx.x;
+  for (; tid<tensor._width*tensor._height; tid += blockDim.x) {
+    // need to figure out row and column just from the flattened threadIdx
+    int row = tid / tensor._width;
+    int col = tid % tensor._width;
+    dst[ row * tensor._width_padding + col ] = src[ row*tensor._width + col ];
   }
-
 }
 
+__global__ void UnpadFromCacheLine( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, Tensor<float> tensor ) {
+  // x blocks cover the images. y blocks cover the channels.
+  // calculate offset to start
+  float* src = old_dev_data
+    + blockIdx.x*tensor._channels*tensor._width_padding*tensor._height // image offset
+    + blockIdx.y*tensor._width_padding*tensor._height;                 // channel offset
+
+  float* dst = new_dev_data
+    + blockIdx.x*tensor._channels*tensor._width*tensor._height // image offset
+    + blockIdx.y*tensor._width*tensor._height;                 // channel offset
+
+  int tid = threadIdx.x;
+  for (; tid<tensor._width*tensor._height; tid += blockDim.x) {
+    // need to figure out row and column just from the flattened threadIdx
+    int row = tid / tensor._width;
+    int col = tid % tensor._width;
+    dst[ row * tensor._width + col ] = src[ row*tensor._width_padding + col ];
+  } 
 }
 
-// This is redundant!!! We shouldn't need to do this. Better instead to just
-// "not load" the data when we are performing the convolution...
+} // namespace Kernels
+
+// Pad a non-aligned image to the cache line...
 template<>
-void Tensor<float>::Pad( int pad_size ) {
-  assert(_width <= 28);
+void Tensor<float>::Pad() {
+  assert(!_pad);
+  assert(_width!=_width_padding);
+
+  // set to true
+  _pad = true;
 
   // new device array
-  float* new_dev_data = Utils::GetDeviceArray<float>( _num_images * _channels * ( _width + 2*pad_size ) * ( _height + 2*pad_size ) );
+  float* new_dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
   
   // launch the kernel. one x block per image, one y block per channel
   dim3 blocks(_num_images, _channels, 1);
-  dim3 threads(32,32,1);
-  Kernels::Pad<<<blocks, threads>>>( _dev_data, new_dev_data, pad_size, *this );
+  dim3 threads(1024,1,1);
+  Kernels::PadToCacheLine<<<blocks, threads>>>( _dev_data, new_dev_data, *this );
   cudaDeviceSynchronize();
-
-  // update stuff
-  _width  += 2*pad_size;
-  _height += 2*pad_size;
 
   // clear the current dev data
   Clear();
   _dev_data = new_dev_data;
+}
+
+
+template<>
+void Tensor<float>::Unpad() {
+  assert(_pad);
+  assert(_width!=_width_padding);
+
+  _pad = false;
+  float* new_dev_data = Utils::GetDeviceArray<float>( totalSize() );
+  
+  // launch the kernel. one x block per image, one y block per channel
+  dim3 blocks(_num_images, _channels, 1);
+  dim3 threads(1024,1,1);
+  Kernels::UnpadFromCacheLine<<<blocks, threads>>>( _dev_data, new_dev_data, *this );
+  cudaDeviceSynchronize();
+
+  // clear the current dev data
+  Clear();
+  _dev_data = new_dev_data;
+
 }
