@@ -4,7 +4,12 @@
 #include "Utils.h"
 #include "Tensor.h"
 
-// hijacking this test for verification (for now);
+/*
+  Hijack this test for verification.
+
+  Convolute a tensor, then pad it out to the cache line, and then
+  do the faster version with it...
+*/
 
 int main() {
   Convolution2D<float> k1(6,16,5,false,2);
@@ -15,18 +20,16 @@ int main() {
   // k2.RandomFill();
   // Tensor<float> k2_grad(16,5,5,6);
 
-  // let's be kind and make sure the output is divisible by 32!!
-  int stride = 2; int size = 5;
-  int out_size   = 32;
-  int input_size = size + (out_size-1)*stride;
-  Tensor<float> input(32, input_size, input_size, 6, true, false);
+  Tensor<float> input(32, 67, 67, 6, true, false);
   input.RandomFill();
 
   Tensor<float> out1 = k1(input);
   // try again with the other version
-  Tensor<float> out_alt = out1.Like();
+  Tensor<float> out_alt = out1.Like(true);
+  input.Pad();
 
   k1.FastConv(input, out_alt);
+  out_alt.Unpad();
 
   assert(out_alt == out1);
 
@@ -49,4 +52,4 @@ int main() {
   // loss_tensor1.Clear();
   // loss_tensor2.Clear();
   // loss_tensor3.Clear();
-}
+} 

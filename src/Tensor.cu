@@ -12,7 +12,7 @@ static __global__ void Compare(float* a, float* b, bool* output, int total_size)
     bool val =  (abs( a[global_id] - b[global_id] ) < 1e-5);
 
     #ifdef Debug
-    if (!val) printf("%f, %f, %d\n", a[global_id], b[global_id], global_id);
+    if (!val and global_id < 1024) printf("%f, %f, %d\n", a[global_id], b[global_id], global_id);
     #endif
 
     array[ tid_x ] = val;
@@ -115,7 +115,7 @@ template<>
 void Tensor<float>::RandomFill() {
   static int static_seed = 0; static_seed++;
   if (_pad) {
-    dim3 blocks(totalSize()/64 + 1, 1, 1);
+    dim3 blocks(totalSizePadded()/64 + 1, 1, 1);
     dim3 threads(64, 1, 1);
     RandomFillWithPadding<<<blocks, threads>>>(_dev_data, _width, _width_padding, _height, static_seed, totalSizePadded());
     cudaDeviceSynchronize();
@@ -194,7 +194,11 @@ void Tensor<float>::Pad() {
 template<>
 void Tensor<float>::Unpad() {
   assert(_pad);
-  assert(_width!=_width_padding);
+  if (_width == _width_padding) {
+    std::cerr << "Already unpadded!\n";
+    _pad = false;
+    return;
+  }
 
   _pad = false;
   float* new_dev_data = Utils::GetDeviceArray<float>( totalSize() );

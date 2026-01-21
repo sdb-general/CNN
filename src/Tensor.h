@@ -5,6 +5,10 @@
 
 #include "Utils.h"
 
+/*
+  TODO the padding strategy is stupid
+*/
+
 template <typename dtype>
 class Tensor {
 public:
@@ -48,7 +52,7 @@ public:
   Tensor<dtype> GetMiniBatch(int batch_id);
   int GetNumMiniBatches() const { return (_num_images) / _batch_size; }
 
-  Tensor<dtype> Like() const;
+  Tensor<dtype> Like(bool pad=false) const;
   void Resize(int rows, int cols, int channels);
 
   // helper functions
@@ -162,8 +166,11 @@ inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(int batch_id) {
 }
 
 template <typename dtype>
-inline Tensor<dtype> Tensor<dtype>::Like() const {
-  return Tensor<dtype>(_num_images, _width, _height, _channels, true, _pad);
+inline Tensor<dtype> Tensor<dtype>::Like(bool pad) const {
+  if (pad)
+    return Tensor<dtype>(_num_images, _width, _height, _channels, true, true);
+  else
+    return Tensor<dtype>(_num_images, _width, _height, _channels, true, false);
 }
 
 template <typename dtype>

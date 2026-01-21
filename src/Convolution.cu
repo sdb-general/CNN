@@ -5,24 +5,14 @@
 namespace Kernels {
 
 /*
-  TODO: can we write 
-    int bid_y = blockIdx.y; int tid_y = threadIdx.y + blockDim.y * bid_y;
-    instead? So that we can use the y blocks elsewhere?
-
-    Answer - No! This would obviously double up in some areas, for instance with
-    thread (0,1,0) and thread (1,0,0)
-
-  Alternative strategies to try:
-    - x blocks per image, y block per filter and z blocks for subsequent images
-      - not so good, since we will need to load the same input data multiple times when we revisit each filter
-
+  This is the canonical working convolution. Albeit very slowly.
 */
 __global__ void
 Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> conv) {
-  // x blocks to cover the whole image
+  // x and y blocks to cover the whole image
   int bid_x = blockIdx.x; int tid_x = threadIdx.x + blockDim.x * bid_x ;
-  // y blocks to cover subsequent images
   int bid_y = blockIdx.y; int tid_y = threadIdx.y + blockDim.y * bid_y;
+  // z blocks to cover subsequent images
   int bid_z = blockIdx.z;
 
   float* src = input.imageStart(bid_z);
@@ -67,15 +57,6 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
 
 // this will need templating since we will be assuming that the width is 5
 /*
-  Idea here is to load 32*5 floats into shared memory
-  Then calculate as many output pixels as we can
-  Repeat for each channel
-  Then write out to the output array
-
-  I actually think that the single block should handle the whole image...
-
-  I also don't think this will be any faster either
-
   Q: how do we calculate, given an output pixel, where the convolution "starts"?
 
   1st attempt. Let's try:
@@ -84,7 +65,7 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
         - the final block on a row should compute the "leftover" stuff
     - subsequent x blocks should tile the input image (returning to load subsequent channels)
     - subsequent y blocks should handle different filters
-    - subsequent images handled in a loop
+    - subsequent z blocks handle each image
 
   For now, we reuse the tensor inputs in arguments of the convolution. But once it works, we can 
   try and do some fancy stuff computing it on-the-fly
@@ -92,9 +73,6 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
   this is where padding each tensor row to cache-line might really come in handy......
 
   // todo - relu
-
-  it is faster to use z blocks for subsequent images unfortunately
-  
 */
 __global__ void
 Convolution2DSmem(Tensor<float> input, Tensor<float> output, ::Convolution2D<float> conv, int floats_per_block) {
@@ -104,41 +82,46 @@ Convolution2DSmem(Tensor<float> input, Tensor<float> output, ::Convolution2D<flo
   int bid_z = blockIdx.z;
 
   __shared__ float output_array[32];
-
+  
   // how many blocks wide do we expect?
-  int num_blocks_per_row = output._width / 32;
+  int num_blocks_per_row = output._width_padding / 32;
 
-  // which "row" are we handling?
-  // TODO: fix this. To get this working, let's hardcode output 
-  // width of 32, meaing that the the bid_x is exactly the row we need
-  int tile_row = bid_x;
+  // which "row" are we handling? Warning - assuming square image!
+  int tile_row = bid_x / num_blocks_per_row;
   // which "column" are we handling?
-  // int tile_col = bid_x / output._width;
-  int tile_col = 0; // for testing, the output width is 32
+  int tile_col = bid_x % num_blocks_per_row;
 
-  // condition for being the last block in a row is that (1+tile_row) % num_blocks_per_row == 0;
-  bool last_tile [[maybe_unused]] = ((1+tile_row) % num_blocks_per_row == 0);
+  // condition for being the last block in a row is that (1+tile_col) % num_blocks_per_row == 0;
+  bool last_tile [[maybe_unused]] = ((1+tile_col) % num_blocks_per_row == 0);
 
   output_array[tid_x] = 0.0;
   for (int in_ch=0; in_ch<input._channels; in_ch++) {
     // calculate offset to start
-    float* src = input.channelStart(bid_z, in_ch) + tile_row*input._width*conv._stride + tile_col*floats_per_block;
-  
+
+    // Again, hardcoding stride of 2 here, and blocksize of 32 as well
+    float* src = input.channelStart(bid_z, in_ch) + tile_row*input._width_padding*conv._stride + tile_col*2*32;
+
     // now we can do the convolution with the channel we loaded
     // y blocks handled the filters (output channels) and the loop
     // handles the input channels
     float* filter = conv.filterStart(bid_y, in_ch);
-  
-    // can we unroll this loop?
-    for (int i=0; i<conv._size; i++) {
-      for (int j=0; j<conv._size; j++) { //                    offset               + next row
-        output_array[tid_x] += filter[i*conv._size + j] * src[ tid_x * conv._stride + i*input._width + j ];
+
+    // Make sure we aren't performing convolutions beyond where we shouldn't
+    if (tile_col*32 + tid_x < output._width) {
+      for (int i=0; i<conv._size; i++) {
+        float2* src_2 = (float2*)src;
+        output_array[tid_x] += filter[i*conv._size + 0] * src_2[tid_x + 0].x;
+        output_array[tid_x] += filter[i*conv._size + 1] * src_2[tid_x + 0].y;
+        output_array[tid_x] += filter[i*conv._size + 2] * src_2[tid_x + 1].x;
+        output_array[tid_x] += filter[i*conv._size + 3] * src_2[tid_x + 1].y;
+        output_array[tid_x] += filter[i*conv._size + 4] * src_2[tid_x + 2].x;
+        src += input._width_padding;
       }
     }
   } // channel loop
 
   // write the output array to the output image
-  (output.channelStart(bid_z, bid_y) + tile_row*output._width + tile_col*32)[tid_x] = output_array[tid_x];
+  (output.channelStart(bid_z, bid_y) + tile_row*output._width_padding + tile_col*32)[tid_x] = output_array[tid_x];
 }
 
 
@@ -281,14 +264,15 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
 template<>
 Tensor<float>& Convolution2D<float>::FastConv( const Tensor<float>& input, Tensor<float>& output ) {
   assert(output._channels == _out_channels);
-  assert(output._width>=32);
+  assert(output._width>=32); // might not be necessary anymore
   assert(_padding==0); // not ready for this yet
+  assert(input._pad and output._pad);
+  assert(_stride == 2);
 
   // how many x blocks wide? Final block should be extra wide!!
-  int block_width = output._width / 32;
-  // how many deep? just simply the height of the output image
+  int block_width = output._width_padding / 32;
 
-  // Use a loop for num_images instead of z blocks
+  // how many deep? just simply the height of the output image
   dim3 blocks( block_width*output._height, _out_channels, input._num_images );
   dim3 threads(32,1,1);
 

@@ -45,3 +45,7 @@ use `set cuda break_on_launch application` to always get a breakpoint in the cud
   - We can declare template specialisations in the header file, so we can write specialised kernels for 
       parameters like stride and input width without having to write a really longer header!! The 
 			implementations can all go in the source files!!
+
+  - We have come up with the stupidest possible cache line padding strategy, which is to make sure 
+     that every row is at least 32 floats wide, padded with zeros. We could definitely make combine
+     some logical rows together into a multiple of a cache line

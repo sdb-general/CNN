@@ -13,8 +13,19 @@ static void Print(Tensor<float>& tensor, int row_width) {
     }
     output << "\n";
   }
-  std::cout << output.str();
 
+  output << "Last few rows from the host array:\n";
+  float* data = tensor._host_data + (tensor._num_images-1)*tensor.channelSize();
+
+  int i = tensor._height - 6;
+  int I = tensor._height;
+  for (;i<I;i++) {
+    for (int j=0;j<row_width; j++) {
+      output << data[i*row_width + j] << " ";
+    }
+    output << "\n";
+  }
+  std::cout << output.str();
 }
 
 int main() {
