@@ -20,7 +20,7 @@ int main() {
   // k2.RandomFill();
   // Tensor<float> k2_grad(16,5,5,6);
 
-  Tensor<float> input(32, 67, 67, 6, true, false);
+  Tensor<float> input(32, 67, 67, 6, true, false, 8);
   input.RandomFill();
 
   Tensor<float> out1 = k1(input);

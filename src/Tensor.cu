@@ -33,7 +33,7 @@ static __global__ void Compare(float* a, float* b, bool* output, int total_size)
 
 // The intention here is that we do random fill on a tensor, but make sure
 // that the padded regions (ie the "rest" of the rows) are left to be 0
-__global__ void RandomFillWithPadding(float* dev_data, int width, int padded_width, int height, int seed, int totalSize) {
+__global__ void RandomFillWithPadding(float* dev_data, int width, int padded_width, int seed, int totalSize, Tensor<float> tensor) {
   int tid = blockIdx.x * blockDim.x + threadIdx.x;
   if (tid < totalSize) {
     curandStatePhilox4_32_10_t state;
@@ -41,13 +41,13 @@ __global__ void RandomFillWithPadding(float* dev_data, int width, int padded_wid
     float rand = 0.02f * ( curand_uniform(&state) - 0.5f );
 
     // How far beyond the start of a padded image are we?
-    int image_location = tid % ( padded_width * height );
+    int image_location = tid % ( tensor.imageSize() );
 
     // Not done yet. Are we in one of the padding columns?
     int row_location = image_location % padded_width;
 
-    // Are we in the padded region?
-    bool valid = row_location < width;
+    // Are we in the padded region? Second bool is to check we aren't in the extra padding at the end of the image
+    bool valid = (row_location < width) and (image_location < tensor._width_padding*tensor._height);
 
     dev_data[tid] = valid ? rand : 0.0f;
   }
@@ -117,7 +117,7 @@ void Tensor<float>::RandomFill() {
   if (_pad) {
     dim3 blocks(totalSizePadded()/64 + 1, 1, 1);
     dim3 threads(64, 1, 1);
-    RandomFillWithPadding<<<blocks, threads>>>(_dev_data, _width, _width_padding, _height, static_seed, totalSizePadded());
+    RandomFillWithPadding<<<blocks, threads>>>(_dev_data, _width, _width_padding, static_seed, totalSizePadded(), *this);
     cudaDeviceSynchronize();
   }
   else
@@ -132,9 +132,10 @@ __global__ void PadToCacheLine( float* __restrict__ old_dev_data, float* __restr
     + blockIdx.x*tensor._channels*tensor._width*tensor._height // image offset
     + blockIdx.y*tensor._width*tensor._height;                 // channel offset
 
+  // Note that imageSize will contain the row padding and the image padding
   float* dst = new_dev_data
-    + blockIdx.x*tensor._channels*tensor._width_padding*tensor._height // image offset
-    + blockIdx.y*tensor._width_padding*tensor._height;                 // channel offset
+    + blockIdx.x*tensor.channelSize()  // image offset
+    + blockIdx.y*tensor.imageSize();   // channel offset
 
   int tid = threadIdx.x;
   for (; tid<tensor._width*tensor._height; tid += blockDim.x) {
@@ -149,8 +150,8 @@ __global__ void UnpadFromCacheLine( float* __restrict__ old_dev_data, float* __r
   // x blocks cover the images. y blocks cover the channels.
   // calculate offset to start
   float* src = old_dev_data
-    + blockIdx.x*tensor._channels*tensor._width_padding*tensor._height // image offset
-    + blockIdx.y*tensor._width_padding*tensor._height;                 // channel offset
+    + blockIdx.x*tensor._channels*tensor.imageSize() // image offset
+    + blockIdx.y*tensor.imageSize();                 // channel offset
 
   float* dst = new_dev_data
     + blockIdx.x*tensor._channels*tensor._width*tensor._height // image offset
@@ -200,7 +201,6 @@ void Tensor<float>::Unpad() {
     return;
   }
 
-  _pad = false;
   float* new_dev_data = Utils::GetDeviceArray<float>( totalSize() );
   
   // launch the kernel. one x block per image, one y block per channel
@@ -208,6 +208,10 @@ void Tensor<float>::Unpad() {
   dim3 threads(1024,1,1);
   Kernels::UnpadFromCacheLine<<<blocks, threads>>>( _dev_data, new_dev_data, *this );
   cudaDeviceSynchronize();
+
+  // Setting pad to false after the kernel has executed, so we can use the imageSize
+  // method correctly
+  _pad = false;
 
   // clear the current dev data
   Clear();

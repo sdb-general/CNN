@@ -9,6 +9,14 @@
   TODO the padding strategy is stupid
 */
 
+// helper function to calculate the amount of extra padding that we need
+// to add to an image to make sure that each image lies on its own
+// cache line
+static int CalculateImagePadding(int padded_width, int height) {
+  if (padded_width*height % 32 == 0) return 0;
+  else return 32-(padded_width*height % 32);
+}
+
 template <typename dtype>
 class Tensor {
 public:
@@ -20,6 +28,8 @@ public:
   int _batch_size = -1;
   bool _pad;
   const int _width_padding;
+  const int _image_padding;
+  const int _pad_size;
 
   bool _fast_matvec;
 
@@ -28,7 +38,9 @@ public:
 
   Tensor() = delete;
   Tensor(const Tensor<dtype>& other) = default;
-  Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad);
+
+  // pad_size is the size of boundary we want the rows to be padded to, typically 8, 16, 32 or something...
+  Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad, int pad_size=32);
   __host__ __device__ ~Tensor() {}
   Tensor(Tensor<dtype>&&) = default;
   Tensor<dtype>& operator=(Tensor<dtype>&& other);
@@ -56,25 +68,24 @@ public:
   void Resize(int rows, int cols, int channels);
 
   // helper functions
-  inline size_t __host__ __device__ imageSize()   const { return (_pad) ? _width_padding*_height : _width * _height; }
+  inline size_t __host__ __device__ imageSize()   const { return (_pad) ?( _width_padding*_height+_image_padding) : _width * _height; }
   inline size_t __host__ __device__ channelSize() const { return _channels * imageSize(); }
   inline size_t __host__ __device__ totalSize()   const { return _num_images * _width * _height * _channels; }
-  inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * _width_padding * _height * _channels; }
+  inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * (_width_padding * _height + _image_padding) * _channels; }
 
   inline dtype* __host__ __device__
-    imageStart(size_t index) const { return (_pad) ? _dev_data + index * _channels * _width_padding * _height : _dev_data + index * _channels * _width * _height; }
+    imageStart(size_t index) const { return (_pad) ? _dev_data + index * channelSize() : _dev_data + index * _channels * _width * _height; }
 
   inline dtype* __host__ __device__
     channelStart(size_t image_index, size_t channel_index) const
     { return imageStart(image_index) + imageSize() * channel_index; }
 };
 
-// TODO: I think we only want to pad the width, not the height. That's sufficient to make sure our images
-// are cache line aligned
 template <typename dtype>
-inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad)
+inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad, int pad_size)
   : _num_images(num_images), _width(width), _height(height), _channels(channels), _pad(pad),
-    _width_padding(PadToBoundary(width))
+    _width_padding(PadToBoundary(width, pad_size)), _image_padding( CalculateImagePadding(_width_padding, _height) ),
+    _pad_size(pad_size)
 {
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
   #ifdef Debug
@@ -168,9 +179,9 @@ inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(int batch_id) {
 template <typename dtype>
 inline Tensor<dtype> Tensor<dtype>::Like(bool pad) const {
   if (pad)
-    return Tensor<dtype>(_num_images, _width, _height, _channels, true, true);
+    return Tensor<dtype>(_num_images, _width, _height, _channels, true, true, _pad_size);
   else
-    return Tensor<dtype>(_num_images, _width, _height, _channels, true, false);
+    return Tensor<dtype>(_num_images, _width, _height, _channels, true, false, _pad_size);
 }
 
 template <typename dtype>

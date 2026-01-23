@@ -14,9 +14,9 @@
 template <typename dtype>
 struct Tensor;
 
-// just assume float/int for now
-inline size_t PadToBoundary(size_t array_size) {
-  return (array_size%32 == 0) ? array_size : array_size + (32-array_size%32);
+// Returns the next int which is divisible by pad_size
+inline int PadToBoundary(size_t array_size, int pad_size=32) {
+  return (array_size%pad_size == 0) ? array_size : array_size + (pad_size-array_size%pad_size);
 }
 
 // todo put the RandomFill in the Utils namespace

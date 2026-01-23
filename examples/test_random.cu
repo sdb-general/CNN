@@ -29,7 +29,7 @@ static void Print(Tensor<float>& tensor, int row_width) {
 }
 
 int main() {
-  Tensor<float> ten(8, 56, 56, 5, true, false);
+  Tensor<float> ten(8, 33, 33, 5, true, false, 16);
   ten.RandomFill();
   ten.CopyToHost();
 
@@ -44,4 +44,10 @@ int main() {
   Print(ten, ten._width);
 
   ten.Clear();
+
+  // try it again
+  Tensor<float> ten2(8, 33, 33, 5, true, true, 16);
+  ten2.RandomFill();
+  Print(ten2, ten2._width_padding);
+  ten2.Clear();
 }

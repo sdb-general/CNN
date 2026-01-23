@@ -2,6 +2,11 @@
 #include "Tensor.h"
 #include <iostream>
 
+/*
+  TODO: insert some usage of void * __builtin_assume_aligned (const void *exp, size_t align)
+    where the align argument is in bytes.
+*/
+
 namespace Kernels {
 
 /*
@@ -254,7 +259,7 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
   int out_width  = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
   int out_height = 1 + ( input._height + 2*_padding - ( _size-1 ) - 1 ) / _stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, _out_channels, true, input._pad);
+  Tensor<float> output(input._num_images, out_width, out_height, _out_channels, true, input._pad, input._pad_size);
 
   // Call the other overload
   this->operator()(input, output);
