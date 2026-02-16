@@ -88,8 +88,8 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
 */
 __global__ void
 Convolution2DSmem(float* __restrict__ input, float* __restrict__ output, const float* __restrict__ kernel,
-  int kernel_size, int in_channels, int out_channels, int stride, int padding, int in_image_size, int in_image_width,
-  int out_image_size, int out_image_width) {
+  int kernel_size, int in_channels, int out_channels, int stride, int padding, int in_image_size, int in_image_width, int in_image_width_padding,
+  int out_image_size, int out_image_width, int out_image_width_padding) {
   extern __shared__ float prefetch[];
 
   int tileSize = blockDim.x;
@@ -110,7 +110,7 @@ Convolution2DSmem(float* __restrict__ input, float* __restrict__ output, const f
         int in_y = blockIdx.y*blockDim.y*stride+dy - padding;
         val = (in_x>=0 and in_x<in_image_width) and (in_y>=0 and in_y<in_image_width) ?
               (input + in_image_size*(blockIdx.z*in_channels + in_ch))[
-              in_x + (in_y)*in_image_width
+              in_x + (in_y)*in_image_width_padding
               ] :
               0.0f;
         prefetch[
@@ -135,7 +135,7 @@ Convolution2DSmem(float* __restrict__ input, float* __restrict__ output, const f
         }
       }
       // write back
-      output[ out_image_size*( o_ch + blockIdx.z*out_channels ) + tid_y*out_image_width + tid_x ] = out_val;
+      output[ out_image_size*( o_ch + blockIdx.z*out_channels ) + tid_y*out_image_width_padding + tid_x ] = out_val;
     }
   }
 }
@@ -296,7 +296,7 @@ Tensor<float>& Convolution2D<float>::FastConv( const Tensor<float>& input, Tenso
   Kernels::Convolution2DSmem<<<blocks, threads, total_tile_size*sizeof(float)>>>(
     input._dev_data, output._dev_data,
     _dev_data, _size, input._channels, output._channels, _stride,
-    _padding, input.imageSize(), input._width, output.imageSize(), output._width
+    _padding, input.imageSize(), input._width, input._width_padding, output.imageSize(), output._width, output._width_padding
   );
   cudaDeviceSynchronize();
 
