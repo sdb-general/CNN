@@ -5,6 +5,10 @@
 /*
   TODO: insert some usage of void * __builtin_assume_aligned (const void *exp, size_t align)
     where the align argument is in bytes.
+
+    https://eunomia.dev/others/cuda-tutorial/12-advanced-gpu-customizations/
+
+    read some of these later. we could switch to half precision later...
 */
 
 namespace Kernels {
@@ -78,55 +82,62 @@ Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> co
   this is where padding each tensor row to cache-line might really come in handy......
 
   // todo - relu
+
+  each block should have 8x8 threads...
+  or rather, 8x8x16 so that the z threads handle the output channels
 */
 __global__ void
-Convolution2DSmem(Tensor<float> input, Tensor<float> output, ::Convolution2D<float> conv, int floats_per_block) {
-  // going to assume that the image width is at least 32 here...
-  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
-  int bid_y = blockIdx.y;
-  int bid_z = blockIdx.z;
+Convolution2DSmem(float* __restrict__ input, float* __restrict__ output, const float* __restrict__ kernel,
+  int kernel_size, int in_channels, int out_channels, int stride, int padding, int in_image_size, int in_image_width,
+  int out_image_size, int out_image_width) {
+  extern __shared__ float prefetch[];
 
-  __shared__ float output_array[32];
-  
-  // how many blocks wide do we expect?
-  int num_blocks_per_row = output._width_padding / 32;
+  int tileSize = blockDim.x;
+  // padding should be inserted here
+  int tileSizeWithPadding = tileSize*stride + kernel_size - 1;
 
-  // which "row" are we handling? Warning - assuming square image!
-  int tile_row = bid_x / num_blocks_per_row;
-  // which "column" are we handling?
-  int tile_col = bid_x % num_blocks_per_row;
+  int tid_x = blockDim.x * blockIdx.x + threadIdx.x;
+  int tid_y = blockDim.y * blockIdx.y + threadIdx.y;
 
-  // condition for being the last block in a row is that (1+tile_col) % num_blocks_per_row == 0;
-  bool last_tile [[maybe_unused]] = ((1+tile_col) % num_blocks_per_row == 0);
-
-  output_array[tid_x] = 0.0;
-  for (int in_ch=0; in_ch<input._channels; in_ch++) {
-    // calculate offset to start
-
-    // Again, hardcoding stride of 2 here, and blocksize of 32 as well
-    float* src = input.channelStart(bid_z, in_ch) + tile_row*input._width_padding*conv._stride + tile_col*2*32;
-
-    // now we can do the convolution with the channel we loaded
-    // y blocks handled the filters (output channels) and the loop
-    // handles the input channels
-    float* filter = conv.filterStart(bid_y, in_ch);
-
-    // Make sure we aren't performing convolutions beyond where we shouldn't
-    if (tile_col*32 + tid_x < output._width) {
-      for (int i=0; i<conv._size; i++) {
-        float2* src_2 = (float2*)src;
-        output_array[tid_x] += filter[i*conv._size + 0] * src_2[tid_x + 0].x;
-        output_array[tid_x] += filter[i*conv._size + 1] * src_2[tid_x + 0].y;
-        output_array[tid_x] += filter[i*conv._size + 2] * src_2[tid_x + 1].x;
-        output_array[tid_x] += filter[i*conv._size + 3] * src_2[tid_x + 1].y;
-        output_array[tid_x] += filter[i*conv._size + 4] * src_2[tid_x + 2].x;
-        src += input._width_padding;
+  // load the input tile into shared memory
+  for (int in_ch=threadIdx.z; in_ch<in_channels; in_ch+=blockDim.z) {
+    // put an if statement in here later... we should write zeroes into the smem array
+    // where the padding demands it
+    float val;
+    for (int dy=threadIdx.y; dy<tileSizeWithPadding; dy+= tileSize) {
+      for (int dx=threadIdx.x; dx<tileSizeWithPadding; dx+=tileSize) {
+        int in_x = blockIdx.x*blockDim.x*stride+dx - padding;
+        int in_y = blockIdx.y*blockDim.y*stride+dy - padding;
+        val = (in_x>=0 and in_x<in_image_width) and (in_y>=0 and in_y<in_image_width) ?
+              (input + in_image_size*(blockIdx.z*in_channels + in_ch))[
+              in_x + (in_y)*in_image_width
+              ] :
+              0.0f;
+        prefetch[
+          tileSizeWithPadding*tileSizeWithPadding*in_ch + dx + dy*tileSizeWithPadding
+        ] = val;
       }
     }
-  } // channel loop
+  }
 
-  // write the output array to the output image
-  (output.channelStart(bid_z, bid_y) + tile_row*output._width_padding + tile_col*32)[tid_x] = output_array[tid_x];
+  __syncthreads();
+
+  if ( tid_x < out_image_width and tid_y < out_image_width ) {
+    for (int o_ch=threadIdx.z; o_ch<out_channels; o_ch+=blockDim.z) {
+      float out_val = 0.0f;
+      for (int in_ch=0; in_ch<in_channels; in_ch++) {
+        for (int j=0; j<kernel_size; j++) {
+          for (int i=0; i<kernel_size; i++) {
+            float in_val = prefetch[ stride*threadIdx.x + i + tileSizeWithPadding*( stride*threadIdx.y + j) + in_ch*tileSizeWithPadding*tileSizeWithPadding];
+            float k_val  = kernel[ kernel_size*kernel_size*( o_ch*in_channels + in_ch ) + i + j*kernel_size];
+            out_val += in_val * k_val;
+          }
+        }
+      }
+      // write back
+      output[ out_image_size*( o_ch + blockIdx.z*out_channels ) + tid_y*out_image_width + tid_x ] = out_val;
+    }
+  }
 }
 
 
@@ -269,22 +280,24 @@ Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
 template<>
 Tensor<float>& Convolution2D<float>::FastConv( const Tensor<float>& input, Tensor<float>& output ) {
   assert(output._channels == _out_channels);
-  assert(output._width>=32); // might not be necessary anymore
-  assert(_padding==0); // not ready for this yet
   assert(input._pad and output._pad);
-  assert(_stride == 2);
+  assert(input._channels == _in_channels and output._channels == _out_channels);
 
-  // how many x blocks wide? Final block should be extra wide!!
-  int block_width = output._width_padding / 32;
+  // each block will launch with 8*8 threads, and the x,y blocks should tile the image
+  int num_blocks = (output._width % 8 == 0) ? (output._width / 8) : ( 1 + output._width / 8 );
 
-  // how many deep? just simply the height of the output image
-  dim3 blocks( block_width*output._height, _out_channels, input._num_images );
-  dim3 threads(32,1,1);
+  dim3 blocks(num_blocks, num_blocks, input._num_images );
+  dim3 threads(8,8, 16);
 
-  // how many floats will we need to fetch to make sure we can write 32 floats to the output image?
-  int floats_per_block = (32-1)*_stride + _size;
+  // to calculate 8 output pixels, we need (8*stride + (size-1)) * (8*stride + (size-1)) * in_channels
+  // per block
+  int total_tile_size = (8*_stride + (_size-1)) * (8*_stride + (_size-1)) * input._channels;
 
-  Kernels::Convolution2DSmem<<<blocks, threads>>>(input, output, *this, floats_per_block);
+  Kernels::Convolution2DSmem<<<blocks, threads, total_tile_size*sizeof(float)>>>(
+    input._dev_data, output._dev_data,
+    _dev_data, _size, input._channels, output._channels, _stride,
+    _padding, input.imageSize(), input._width, output.imageSize(), output._width
+  );
   cudaDeviceSynchronize();
 
   return output;

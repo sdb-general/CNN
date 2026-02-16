@@ -172,7 +172,7 @@ __global__ void UnpadFromCacheLine( float* __restrict__ old_dev_data, float* __r
 template<>
 void Tensor<float>::Pad() {
   assert(!_pad);
-  assert(_width!=_width_padding);
+  // assert(_width!=_width_padding);
 
   // set to true
   _pad = true;
@@ -195,11 +195,14 @@ void Tensor<float>::Pad() {
 template<>
 void Tensor<float>::Unpad() {
   assert(_pad);
-  if (_width == _width_padding) {
-    std::cerr << "Already unpadded!\n";
-    _pad = false;
-    return;
-  }
+
+  // Commenting this out, because now padding can just mean end-of-image padding
+  // 
+  // if (_width == _width_padding) {
+  //   std::cerr << "Already unpadded!\n";
+  //   _pad = false;
+  //   return;
+  // }
 
   float* new_dev_data = Utils::GetDeviceArray<float>( totalSize() );
   
