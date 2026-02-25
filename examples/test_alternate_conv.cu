@@ -12,7 +12,7 @@
 */
 
 int main() {
-  Convolution2D<float> k1(6,16,5,false,1, true,2);
+  Convolution2D<float> k1(6,16,5,false,1, true);
   k1.RandomFill();
   // Tensor<float> k1_grad(6,5,5,3);
 

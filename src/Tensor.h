@@ -35,6 +35,7 @@ public:
 
   dtype* _host_data = nullptr;
   dtype* _dev_data = nullptr;
+  dtype* _im2col = nullptr;
 
   Tensor() = delete;
   Tensor(const Tensor<dtype>& other) = default;
@@ -55,6 +56,7 @@ public:
   void Unpad();
   void Zero();
   void RandomFill();
+  void AllocIm2ColMatrix(size_t);
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
@@ -129,6 +131,10 @@ inline void Tensor<dtype>::Clear() {
     delete[] _host_data;
     _host_data = nullptr;
   }
+  if(_im2col) {
+    cudaFree(_im2col);
+    _im2col = nullptr;
+  }
 }
 
 
@@ -176,6 +182,7 @@ inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(int batch_id) {
   return output;
 }
 
+// Should just pass the pad argument to the constructor
 template <typename dtype>
 inline Tensor<dtype> Tensor<dtype>::Like(bool pad) const {
   if (pad)
@@ -190,6 +197,15 @@ inline void Tensor<dtype>::Resize(int width, int height, int channels) {
   _width    = width;
   _height   = height;
   _channels = channels;
+}
+
+template <typename dtype>
+inline void Tensor<dtype>::AllocIm2ColMatrix(size_t size) {
+  if (_im2col) {
+    // just deallocate if there's something there already
+    cudaFree(_im2col);
+  }
+  _im2col = Utils::GetDeviceArray<dtype>(size);
 }
 
 

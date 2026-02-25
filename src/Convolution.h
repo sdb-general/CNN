@@ -13,10 +13,13 @@ struct Convolution2D {
   const int _size;
   const int _stride = 1;
   const int _padding = 0;
-  dtype* _dev_data;
-  dtype* _host_data;
+  dtype* _dev_data = nullptr;
+  dtype* _host_data = nullptr;
+  dtype* _im2col_matrix = nullptr;
   bool   _with_relu;
   bool _owns_data;
+
+  unsigned _M, _N, _K;
 
   Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=0);
   Convolution2D() = delete;
@@ -33,6 +36,8 @@ struct Convolution2D {
 
   // additional version to use the faster smem kernel
   Tensor<dtype>& FastConv( const Tensor<dtype>& in, Tensor<dtype>& out );
+  Tensor<dtype>& FastConvGEMM( const Tensor<dtype>& in, Tensor<dtype>& out );
+
 
   void CopyToDevice(dtype* data);
   void CopyToDevice();
@@ -44,6 +49,11 @@ struct Convolution2D {
   Tensor<dtype> Like(Tensor<dtype>&) const;
 
   Convolution2D<dtype> Flip();
+
+  // Create Im2Col for later use in GEMM. Note this doesn't really do anything special,
+  // as the layout is identical. We use it anyway, since it makes sure that each of
+  // the filters gets its own cache line, or at least its own sector...
+  void CreateIm2ColMatrices(Tensor<dtype>& input);
 
   Tensor<dtype> Backward(Tensor<dtype>& input, Tensor<dtype>& output_deriv, Tensor<dtype>& gradient);
 
@@ -76,6 +86,10 @@ inline void Convolution2D<dtype>::Clear() {
   if(_host_data) {
     delete[] _host_data;
     _host_data = nullptr;
+  }
+  if(_im2col_matrix) {
+    cudaFree(_im2col_matrix);
+    _im2col_matrix = nullptr;
   }
 }
 

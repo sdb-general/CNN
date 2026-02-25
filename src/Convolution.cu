@@ -2,6 +2,8 @@
 #include "Tensor.h"
 #include <iostream>
 
+#include "Convolution_kernels.h"
+
 /*
   TODO: insert some usage of void * __builtin_assume_aligned (const void *exp, size_t align)
     where the align argument is in bytes.
@@ -246,6 +248,33 @@ Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution
   }
 }
 
+__global__ void ConvertConvolutionToMatrix(float* __restrict__ dev_data, float* __restrict__ matrix,
+  int in_channels, int kernel_size, int row_size) {
+  for (int i= threadIdx.x; i<kernel_size*kernel_size*in_channels; i+= blockDim.x )
+    (matrix + blockIdx.x*row_size)[i] = (dev_data + blockIdx.x*kernel_size*kernel_size*in_channels)[i];
+}
+
+// __global__ void ConvertTensorIm2Col(float* __restrict__ in_data, float* __restrict__ im2col_data, int row_size, int col_size,
+//   int in_channels, int kernel_size, int in_width, int in_image_size
+// ) {
+//   // x blocks cover the input images
+//   // y threads cover the channels
+//   for (int i=threadIdx.x; i<in_width; i+=blockDim.x) {
+//     // also need to move across as we go
+//     // template this one so we can unroll it
+//     for (int j=0; j<kernel_size; j++) {
+//       // y threads cover the input channels
+//       //  x blocks cover the subsequent images
+      
+//       ( im2col_data + threadIdx.y*row_size*kernel_size*kernel_size + blockIdx.x*row_size*col_size + row_size*j )[i] =
+//         ( in_data + blockIdx.x*in_image_size*in_channels + threadIdx.y*in_image_size )[i + j];
+//     }
+
+//   } 
+
+// }
+
+
 } // namespace Kernels
 
 
@@ -308,40 +337,6 @@ void Convolution2D<float>::RandomFill() {
   Utils::RandomFill(_dev_data, totalSize());
 }
 
-
-// we will need to put this on the gpu
-template<>
-Convolution2D<float> Convolution2D<float>::Flip() {
-  assert(_stride==1);
-  Convolution2D<float> output( _out_channels, _in_channels, _size, false, 1, true);
-  assert(output._host_data);
-
-  int size2 = _size*_size;
-
-  // make sure we have the original data on the host
-  CopyToHost();
-
-  // we need to take the filters, flip each of them and reverse the orders
-  for (int out=0; out<_out_channels; out++) {
-    for (int in=0; in<_in_channels; in++) {
-      // get the filter
-      float* kernel_start_input  = _host_data + out*_in_channels*size2 + in*size2;
-      float* kernel_start_output = output._host_data + in*_out_channels*size2 + out*size2;
-
-      // now finally, we need to flip the kernels
-      for (int i=0; i<_size; i++) {
-        for (int j=0; j<_size; j++) {
-          kernel_start_output[i*_size+j] = kernel_start_input[ (_size-1-i)*_size + (_size-1-j) ];
-        }
-      }
-    }
-  }
-
-  output.CopyToDevice();
-  return output;
-}
-
-
 template<>
 Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv, Tensor<float>& gradient) {
   assert(input._num_images == output_deriv._num_images);
@@ -377,3 +372,76 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   return passback;
 }
 
+/*
+Might be best to make a tensor object!!!
+*/
+template<>
+void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
+  assert(input._channels == _in_channels);
+  assert(_stride==1);
+  // assert(input._pad);
+
+  // allocate if we need. the size won't change, but the values might (i.e. once
+  // we have updated the weights after a round of training)
+  if (_im2col_matrix) {
+    cudaFree(_im2col_matrix);
+  }
+  // We would like to use the totalSize() helper function here. But I've made a committment
+  // to having the rows be a multiple of the cache line for some reason
+
+  // This is the common dimension, K. No need to pad this one
+  int row_size_A = PadToBoundary(_size*_size*_in_channels, 4);
+  int col_size_A = PadToBoundary(_out_channels, 128);
+
+  _im2col_matrix = Utils::GetDeviceArray<float>( row_size_A*col_size_A );
+  // we can't just copy the bytes over, since the rows must be padded too
+
+
+  // now we need to launch the kernel to flatten each of the channels
+  // and turn them into rows of a matrix. This won't be particularly fast
+  // right now
+  dim3 blocks(_out_channels, 1, 1);
+  dim3 threads(32,1,1);
+  Kernels::ConvertConvolutionToMatrix<<<blocks, threads>>>(_dev_data, _im2col_matrix, _in_channels, _size, row_size_A);
+  cudaDeviceSynchronize();
+
+  // let's do the same with the tensor. we do this in the convolution class since the size
+  // of the data we need depends on the size of the convoltuion. makes more sense to put
+  // it here. We have access to the attributes of the tensor class anyway
+
+  // how wide do we want our rows?
+  int output_image_width = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
+
+  // this is the actual width of the column in our fancy matrix...
+  // We want it to be (out_image_width*out_image_height), padded to 32 float boundary
+  
+  assert(input._num_images % 64 == 0);
+  int row_size_matrix  = PadToBoundary(output_image_width*output_image_width, 2);
+  int col_size_matrix  = row_size_A; // this is the common dimension, which we don't need to pad!!!
+  
+  // Store these sizes for later
+  _M = col_size_A; _K = row_size_A; _N = row_size_matrix;
+
+  // hand over to the tensor itself to set its pointer
+  input.AllocIm2ColMatrix(row_size_matrix*col_size_matrix*input._num_images);
+
+  // we loop over the channels
+  constexpr int tile_size = 32;
+  // how many tiles to cover the output matrix?
+  const int num_tiles = (output_image_width%32==0) ? output_image_width/32 : 1+output_image_width/32;
+  dim3 im2col_threads(tile_size,tile_size,1);
+  dim3 im2col_blocks(num_tiles,num_tiles,input._num_images);
+
+  // TODO: blockidx.z for the subsequent images or something...
+  if (_size==5 and _stride==1) {
+    // launch
+    Kernels::Im2Col<tile_size,5,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+      input._width_padding, input.imageSize(), row_size_matrix, output_image_width
+    );
+    cudaDeviceSynchronize();
+  }
+  else {
+    std::cerr << "Haven't figured out the nice way to do these template params....\n";
+    std::abort();
+  }
+}

@@ -84,4 +84,9 @@ void LambdaKernel1DWrapper(Callable c, size_t max) {
   #endif
 }
 
+// Could template this but I'm too lazy
+// Responsibilty is on the caller to make sure that the arrays
+// are actually the same size!!!!
+bool Compare(float* a, float* b, size_t size);
+
 }

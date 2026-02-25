@@ -1,35 +1,7 @@
 #include <curand_kernel.h>
 #include "Tensor.h"
 
-static __global__ void Compare(float* a, float* b, bool* output, int total_size) {
-  __shared__ bool array[1024];
 
-  int bid_x = blockIdx.x;
-  int tid_x = threadIdx.x;
-  int global_id = blockDim.x * blockIdx.x + threadIdx.x;
-
-  if ( global_id < total_size ) {
-    bool val =  (abs( a[global_id] - b[global_id] ) < 1e-5);
-
-    #ifdef Debug
-    if (!val and global_id < 1024) printf("%f, %f, %d\n", a[global_id], b[global_id], global_id);
-    #endif
-
-    array[ tid_x ] = val;
-  }
-  else
-    array[ tid_x ] = true; // default to true (this is for threads beyond the end of the array)
-
-  __syncthreads();
-
-  if (tid_x == 0) {
-    bool lOutput = true;
-    for (int i=0; i<1024; i++)
-      lOutput &= array[i];
-
-    output[bid_x] = lOutput;
-  }
-}
 
 // The intention here is that we do random fill on a tensor, but make sure
 // that the padded regions (ie the "rest" of the rows) are left to be 0
@@ -69,29 +41,7 @@ bool Tensor<float>::operator==(const Tensor<float>& other) {
     return false;
   }
 
-  int total_size = (_pad) ? totalSizePadded() : totalSize();
-
-  int num_blocks = total_size / 1024 + 1;
-
-  // host array for it
-  bool* h_bool = new bool[num_blocks];
-
-  // device version
-  bool* d_bool = Utils::GetDeviceArray<bool>(num_blocks);
-
-  Compare<<<num_blocks,1024>>>( this->_dev_data, other._dev_data, d_bool, total_size );
-
-  cudaErrorCheck( cudaDeviceSynchronize() );
-
-  cudaMemcpy((void*)h_bool, (void*)d_bool, num_blocks*sizeof(bool), cudaMemcpyDeviceToHost);
-
-  bool output = true;
-  for (int i=0; i<num_blocks; i++)
-    output &= h_bool[i];
-
-  cudaFree(d_bool);
-
-  return output;
+  return Utils::Compare( _dev_data, other._dev_data, totalSize() );
 }
 
 
