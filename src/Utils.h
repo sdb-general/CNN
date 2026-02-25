@@ -15,7 +15,7 @@ template <typename dtype>
 struct Tensor;
 
 // Returns the next int which is divisible by pad_size
-inline int PadToBoundary(size_t array_size, int pad_size=32) {
+inline int __host__ __device__ PadToBoundary(size_t array_size, int pad_size=32) {
   return (array_size%pad_size == 0) ? array_size : array_size + (pad_size-array_size%pad_size);
 }
 

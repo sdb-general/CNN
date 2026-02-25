@@ -1,4 +1,5 @@
 #pragma once
+#include <iostream>
 
 namespace Kernels {
 
@@ -56,6 +57,8 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
       for (int i=0; i<kernel_size; i++) {
         #pragma unroll
         for (int j=0; j<kernel_size; j++) {
+          if (kernel_size*kernel_size*out_rowsize*(in_ch + in_channels*blockIdx.z) + (i*kernel_size + j)*out_rowsize + tid_y*out_image_width + tid_x == 5*3970)
+            printf("Printing to output location 5*3970 from thread %d %d %d, block %d %d %d. i=%d, j=%d. We're writing in value %f from position %d in the prefetch array\n", threadIdx.x, threadIdx.y, threadIdx.z, blockIdx.x, blockIdx.y, blockIdx.z, i, j, prefetch[ (threadIdx.y + i)*tile_size + threadIdx.x + j ], (threadIdx.y + i)*tile_size + threadIdx.x + j);
           // Firstly, we need to move down 25 rows per channel
           // Next, we need to move tid_y*out_image_width cols across
           // Finally, an extra tid_x cols across
@@ -66,6 +69,7 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
         } // kernel loop
       } // kernel loop
     } // if we should write
+    __syncthreads();
   } // channel loop
 
 
