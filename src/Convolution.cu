@@ -389,8 +389,8 @@ void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
   // We would like to use the totalSize() helper function here. But I've made a committment
   // to having the rows be a multiple of the cache line for some reason
 
-  // This is the common dimension, K. No need to pad this one
-  int row_size_A = PadToBoundary(_size*_size*_in_channels, 4);
+  // This is the common dimension, K. Only needs to be padded to 8
+  int row_size_A = PadToBoundary(_size*_size*_in_channels, 8);
   int col_size_A = PadToBoundary(_out_channels, 128);
 
   _im2col_matrix = Utils::GetDeviceArray<float>( row_size_A*col_size_A );
@@ -436,7 +436,7 @@ void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
   if (_size==5 and _stride==1) {
     // launch
     Kernels::Im2Col<tile_size,5,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-      input._width_padding, input.imageSize(), row_size_matrix, output_image_width
+      input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
     );
     cudaDeviceSynchronize();
   }

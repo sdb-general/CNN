@@ -4,16 +4,34 @@
 #include "MatMul.h"
 
 __global__ void DummyKernelToCheckOurWorking(Tensor<float> tensor1, Tensor<float> tensor2) {
-  int i = 1;
-  i++;
+  // printf("Printing first few values from the tensor1:\n");
+  // for (int i=0; i<100; i++) printf("%f ", tensor1._dev_data[i]);
+  // printf("\nPrinting first few values from the tensor2:\n");
+  // for (int i=0; i<100; i++) printf("%f ", tensor2._dev_data[i]);
+  printf("\n");
+
+  for (int i=0; i<3970; i++) {
+    if (tensor1._dev_data[i] != tensor2._dev_data[i]) {
+      printf("First mismatch occurs at value %d. %f != %f\n", i, tensor1._dev_data[i], tensor2._dev_data[i]);
+      break;
+    }
+  }
 }
+
+/*
+ I see the problem... 
+ these values should be separated by 3970*64, not 3970!!
+*/
 
 __global__ void CheckTheFirstConvolutionValue(Convolution2D<float> conv, Tensor<float> tensor) {
   /// harcoding these values
   if (blockIdx.x == 0 and threadIdx.x == 0) {
     float val = 0.0f;
-    for (int i=0; i<152; i++) val += conv._im2col_matrix[i] * tensor._im2col[3970*i];
-    printf("Calculated manually to find %f\n", val);
+    for (int i=0; i<152; i++) {
+      // printf("%f * %f + ", conv._im2col_matrix[i], tensor._im2col[3970*64*i + 63]);
+      val += conv._im2col_matrix[i] * tensor._im2col[3970*64*i+63];
+    }
+    printf("\nCalculated manually to find %f\n", val);
   }
 }
 
@@ -83,8 +101,10 @@ int main() {
   input.RandomFill();
   
   k1.CreateIm2ColMatrices(input);
+  #ifdef Debug
   KernelToCheckTheConvolutionConversion<<<1,1>>>(k1); // I'm satisfied this is done correctly
   DummyKernelToCheckIm2ColTensorTrafo<<<1,1>>>(input);
+  #endif
   cudaDeviceSynchronize();
 
   // takes around 3ms with 64*6*67*67, as well as stride 1 and no padding accordinb to ncu
@@ -104,14 +124,15 @@ int main() {
 
   dim3 blocks(x_blocks,y_blocks,1);
   dim3 threads(256,1,1);
-  // Kernels::wangzyon::mysgemm_v7<128,128,8,8,8><<<blocks, threads>>>(k1._M, k1._N*64, k1._K, 1.0, k1._im2col_matrix, input._im2col, 0.0, output_matmul._dev_data);
-  Kernels::siboehm::MatMul<<<blocks, threads>>>(k1._M, k1._K, k1._N*64, k1._im2col_matrix, input._im2col, output_matmul._dev_data);
+  Kernels::wangzyon::mysgemm_v7<128,128,8,8,8><<<blocks, threads>>>(k1._M, k1._N*64, k1._K, 1.0, k1._im2col_matrix, input._im2col, 0.0, output_matmul._dev_data);
+  // Kernels::siboehm::MatMul<<<blocks, threads>>>(k1._M, k1._K, k1._N*64, k1._im2col_matrix, input._im2col, output_matmul._dev_data);
   cudaDeviceSynchronize();
 
+  #ifdef Debug
   DummyKernelToCheckOurWorking<<<1,1>>>(output, output_matmul);
-  CheckTheFirstConvolutionValue<<<1,1>>>(k1, input);
+  CheckTheFirstConvolutionValue<<<1,1>>>(k1, input); // satisfied with this
   cudaDeviceSynchronize();
-
+  #endif
 
   input.Clear();
   k1.Clear();

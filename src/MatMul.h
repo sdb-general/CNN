@@ -73,7 +73,6 @@ __global__ void mysgemm_v7(int M, int N, int K, float alpha, float *A, float *B,
   float a_frag[2][TM];
   float b_frag[2][TN];
 
-  // 移动到当前block
   A = &A[by * BM * K];
   B = &B[bx * BN];
   C = &C[by * BM * N + bx * BN];

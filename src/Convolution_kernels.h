@@ -17,9 +17,21 @@ namespace Kernels {
 
   The duty is on the caller to make sure the ints are all set correctly...
 
+  TODO: we could just use the blockDim.z as a replacement for the batchsize as argument
+
+  Remember - we've re-oriented this new array so that each row represents an input channel
+    and each column represents subsequent images
+
+    | all pixels of image 0, channel 0 | all pixels of image 1 channel 0 | all pixels of image 2 channel 0 | ...
+    | all pixels of image 0, channel 1 | all pixels of image 1 channel 1 | all pixels of image 2 channel 1 | ...
+    | all pixels of image 0, channel 2 | all pixels of image 1 channel 2 | all pixels of image 2 channel 2 | ...
+
+    I can see the current error - global thread 63 is supposed to be handling the first row of
+    of the output image - it is writing to the wrong place...
+
 */
 template<unsigned thread_tile, unsigned kernel_size, unsigned stride>
-__global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const unsigned in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width) {
+__global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const unsigned in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size) {
   static_assert(kernel_size>1);
   static_assert(thread_tile==32 or thread_tile==16 or thread_tile==8); // yes this is ugly
   static_assert(stride==1); // not ready for more than this yet
@@ -33,14 +45,16 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
   // Later, we can try gathering a tile into smem and then dumping that at once
   // __shared__ float output[tile_size*kernel_size*kernel_size];
 
+  // We should be writing 32*32 pixels, but I don't think we do!!!
+
   for (int in_ch=0; in_ch<in_channels; in_ch++) {
-    // offset should be blockIdx.x*tile_size + blockIdx.y*tile_size*in_rows
-    float* src = tensor_data + blockIdx.x*tile_size + blockIdx.y*tile_size*in_rowsize + in_ch*in_imagesize + blockIdx.z*in_imagesize*in_channels;
+    // offset should be blockIdx.x*thread_tile*stride + blockIdx.y*tile_size*in_rows
+    float* src = tensor_data + blockIdx.x*thread_tile + blockIdx.y*thread_tile*in_rowsize + in_ch*in_imagesize + blockIdx.z*in_imagesize*in_channels;
 
     for (int i=threadIdx.y; i<tile_size; i+=blockDim.y) {
       for (int j=threadIdx.x; j<tile_size; j+=blockDim.x) {
         // TODO: padding comes here
-        prefetch[ i*tile_size + j ] = ( blockIdx.x*tile_size + j < in_rowsize ) and ( blockIdx.y*tile_size + i < in_rowsize ) ?
+        prefetch[ i*tile_size + j ] = ( blockIdx.x*thread_tile + j < in_rowsize ) and ( blockIdx.y*thread_tile + i < in_rowsize ) ?
                                       src[i*in_rowsize + j] :
                                       0.0;
       }
@@ -52,19 +66,19 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
     // I think column should be blockIdx.x*blockDim.x+threadIdx.x + blockIdx.y*blockDim.y+threadIdx.y*out_image_width
     // TODO: insert factors of stride into the location calculation
 
-    if (tid_y*out_image_width + tid_x < out_image_width) {
+    // if (tid_y*out_image_width + tid_x < out_image_width*out_image_width) {
+    if (tid_y < out_image_width and tid_x < out_image_width) {
       #pragma unroll
       for (int i=0; i<kernel_size; i++) {
         #pragma unroll
         for (int j=0; j<kernel_size; j++) {
-          if (kernel_size*kernel_size*out_rowsize*(in_ch + in_channels*blockIdx.z) + (i*kernel_size + j)*out_rowsize + tid_y*out_image_width + tid_x == 5*3970)
-            printf("Printing to output location 5*3970 from thread %d %d %d, block %d %d %d. i=%d, j=%d. We're writing in value %f from position %d in the prefetch array\n", threadIdx.x, threadIdx.y, threadIdx.z, blockIdx.x, blockIdx.y, blockIdx.z, i, j, prefetch[ (threadIdx.y + i)*tile_size + threadIdx.x + j ], (threadIdx.y + i)*tile_size + threadIdx.x + j);
           // Firstly, we need to move down 25 rows per channel
           // Next, we need to move tid_y*out_image_width cols across
           // Finally, an extra tid_x cols across
           // each iteration, we need to move one row down
-          //        this part is that so we move 25 rows down for in channels, and we move a whole matrix down for next batch
-          (im2col + kernel_size*kernel_size*out_rowsize*(in_ch + in_channels*blockIdx.z) + (i*kernel_size + j)*out_rowsize)[ tid_y*out_image_width + tid_x ] =
+          // We should move down 25 rows for in channels, and move across 63*63 rows for each new z block
+          // (im2col + kernel_size*kernel_size*out_rowsize*(in_ch + in_channels*blockIdx.z) + (i*kernel_size + j)*out_rowsize)[ tid_y*out_image_width + tid_x ] =
+          (im2col + blockIdx.z*out_rowsize + in_ch*kernel_size*kernel_size*out_rowsize*batch_size + (i*kernel_size + j)*out_rowsize*batch_size)[ tid_y*out_image_width + tid_x ] =
             prefetch[ (threadIdx.y + i)*tile_size + threadIdx.x + j ];
         } // kernel loop
       } // kernel loop
