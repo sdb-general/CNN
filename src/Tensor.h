@@ -6,7 +6,8 @@
 #include "Utils.h"
 
 /*
-  TODO the padding strategy is stupid
+  TODO the padding strategy is stupid. We want to get rid of all of it!! Since the padding will
+    be most important when we convert to matrix later anyway.
 */
 
 // helper function to calculate the amount of extra padding that we need
@@ -57,6 +58,7 @@ public:
   void Zero();
   void RandomFill();
   void AllocIm2ColMatrix(size_t);
+  void ConvertFromIm2Col();
 
   template <typename TargetType>
   Tensor<TargetType> ConvertType();
@@ -72,6 +74,8 @@ public:
   // helper functions
   inline size_t __host__ __device__ imageSize()   const { return (_pad) ?( _width_padding*_height+_image_padding) : _width * _height; }
   inline size_t __host__ __device__ channelSize() const { return _channels * imageSize(); }
+
+  // TODO: merge these together
   inline size_t __host__ __device__ totalSize()   const { return _num_images * _width * _height * _channels; }
   inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * (_width_padding * _height + _image_padding) * _channels; }
 
@@ -205,6 +209,7 @@ inline void Tensor<dtype>::AllocIm2ColMatrix(size_t size) {
     // just deallocate if there's something there already
     cudaFree(_im2col);
   }
+  size_t normal_size = totalSizePadded();
   _im2col = Utils::GetDeviceArray<dtype>(size);
 }
 

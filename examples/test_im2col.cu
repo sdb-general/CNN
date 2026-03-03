@@ -111,7 +111,7 @@ int main() {
   Tensor<float> output = k1(input);
 
   // we need a tensor to write into
-  Tensor<float> output_matmul = output.Like();
+  Tensor<float> output_matmul = output.Like(true);
   output_matmul.Clear();
   
   // k1._N is the total number of pixels in each image
@@ -133,6 +133,11 @@ int main() {
   CheckTheFirstConvolutionValue<<<1,1>>>(k1, input); // satisfied with this
   cudaDeviceSynchronize();
   #endif
+
+  output_matmul.ConvertFromIm2Col();
+  output_matmul.Unpad();
+
+  assert(output_matmul == output);
 
   input.Clear();
   k1.Clear();
