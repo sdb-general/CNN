@@ -17,8 +17,6 @@ namespace Kernels {
 
   The duty is on the caller to make sure the ints are all set correctly...
 
-  TODO: we could just use the blockDim.z as a replacement for the batchsize as argument
-
   Remember - we've re-oriented this new array so that each row represents an input channel
     and each column represents subsequent images
 
@@ -26,19 +24,16 @@ namespace Kernels {
     | all pixels of image 0, channel 1 | all pixels of image 1 channel 1 | all pixels of image 2 channel 1 | ...
     | all pixels of image 0, channel 2 | all pixels of image 1 channel 2 | all pixels of image 2 channel 2 | ...
 
-    I can see the current error - global thread 63 is supposed to be handling the first row of
-    of the output image - it is writing to the wrong place...
-
 */
 template<unsigned thread_tile, unsigned kernel_size, unsigned stride>
 __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const unsigned in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size) {
   static_assert(kernel_size>1);
   static_assert(thread_tile==32 or thread_tile==16 or thread_tile==8); // yes this is ugly
-  static_assert(stride==1); // not ready for more than this yet
   
-  const unsigned tile_size = thread_tile + kernel_size - 1;
-  const unsigned tid_x = blockIdx.x*blockDim.x+threadIdx.x;
-  const unsigned tid_y = blockIdx.y*blockDim.y+threadIdx.y;
+  const unsigned tile_size = thread_tile*stride + kernel_size - 1;
+  const unsigned tid_x     = blockIdx.x*blockDim.x+threadIdx.x;
+  const unsigned tid_y     = blockIdx.y*blockDim.y+threadIdx.y;
+  static_assert(tile_size*tile_size < 6144); // arbitrary
 
   __shared__ float prefetch[tile_size*tile_size];
   // For the first try, let's just gather to smem and scatter to gmem immediately
@@ -54,7 +49,7 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
     for (int i=threadIdx.y; i<tile_size; i+=blockDim.y) {
       for (int j=threadIdx.x; j<tile_size; j+=blockDim.x) {
         // TODO: padding comes here
-        prefetch[ i*tile_size + j ] = ( blockIdx.x*thread_tile + j < in_rowsize ) and ( blockIdx.y*thread_tile + i < in_rowsize ) ?
+        prefetch[ i*tile_size + j ] = ( blockIdx.x*thread_tile*stride + j < in_rowsize ) and ( blockIdx.y*thread_tile*stride + i < in_rowsize ) ?
                                       src[i*in_rowsize + j] :
                                       0.0;
       }
@@ -64,9 +59,6 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
 
     // calculate the output memory location. Note, the subsequent y block should be 63 times further
     // I think column should be blockIdx.x*blockDim.x+threadIdx.x + blockIdx.y*blockDim.y+threadIdx.y*out_image_width
-    // TODO: insert factors of stride into the location calculation
-
-    // if (tid_y*out_image_width + tid_x < out_image_width*out_image_width) {
     if (tid_y < out_image_width and tid_x < out_image_width) {
       #pragma unroll
       for (int i=0; i<kernel_size; i++) {
@@ -79,14 +71,12 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
           // We should move down 25 rows for in channels, and move across 63*63 rows for each new z block
           // (im2col + kernel_size*kernel_size*out_rowsize*(in_ch + in_channels*blockIdx.z) + (i*kernel_size + j)*out_rowsize)[ tid_y*out_image_width + tid_x ] =
           (im2col + blockIdx.z*out_rowsize + in_ch*kernel_size*kernel_size*out_rowsize*batch_size + (i*kernel_size + j)*out_rowsize*batch_size)[ tid_y*out_image_width + tid_x ] =
-            prefetch[ (threadIdx.y + i)*tile_size + threadIdx.x + j ];
+            prefetch[ (threadIdx.y*stride + i)*tile_size + threadIdx.x*stride + j ];
         } // kernel loop
       } // kernel loop
     } // if we should write
     __syncthreads();
   } // channel loop
-
-
 }
 
 } // namespace kernels

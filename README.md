@@ -16,36 +16,25 @@ We will first target the CIFAR10 dataset (downloaded already), which are stored
 
 # Convolutional layers
 
-Input will be (number of inputs) × (input height) × (input width) × (input channels) 
-Number of input channels will be 3 for the CIFAR dataset (r,g,b).
-
-
-# The Tensor class
-
-
 # Performance
+  - We discovered that there is no possible route to performance using normal convolution strategies
+  - We need to tranpose each image into matrix multiplication
+  - Since the backpropagation is also a convolution, the same is likely true there as well
+  - This means a totally new data format, so that we can effectively batch the matrix multiplications together
 
+```
+[im0ch0, im1ch0, ..., im64ch0]
+[im0ch1, im1ch1, ..., im64ch1]
+[im0ch1, im1ch2, ..., im64ch2]
+[im0ch1, im1ch3, ..., im64ch3]
+```
+  - This is what the structure should look like post-gemm
+  - Most other things are the same, but notably we need to rewrite the pooling strategy
+  - I also don't plan to change things back, so we need a new class like `TensorGEMM` that
+    will handle this
+  - I will probably make this a class that inherits, maybe even with virtual functions. But we
+    can template to get rid of unnecessary vtable lookups
 
 # Debugging
 
-use `set cuda break_on_launch application` to always get a breakpoint in the cuda kernel
-
 # TESTING
-
-
-# NEXT FEATURES
-  - adding in bias
-  - adding in training
-
-# Stuff to think about in the future
-  - when the images are large enough, we may have to move data between host and device
-      to prevent running out of device memory
-  - Do we gain performance by explicitly marking every tensor device array as `__restrict__`?
-
-  - We can declare template specialisations in the header file, so we can write specialised kernels for 
-      parameters like stride and input width without having to write a really longer header!! The 
-			implementations can all go in the source files!!
-
-  - We have come up with the stupidest possible cache line padding strategy, which is to make sure 
-     that every row is at least 32 floats wide, padded with zeros. We could definitely make combine
-     some logical rows together into a multiple of a cache line

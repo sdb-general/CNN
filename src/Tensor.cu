@@ -31,9 +31,9 @@ __global__ void ConvertFromIm2Col(Tensor<float> tensor, float* new_dev_data, int
   // We're doing all float2 loads here
   // TODO: Make sure that we can manage float4 loads. Notably the padding to even boundaries alone is not enough
   // move blockIdx.x cols across to skip images. Move blockIdx.y cols down to skip channels
-  float2* src = reinterpret_cast<float2*>( tensor._dev_data + blockIdx.x*image_size + blockIdx.y*matrix_row_size );
-  float2* dst = reinterpret_cast<float2*>( new_dev_data + blockIdx.x*tensor._channels*tensor.imageSize() + blockIdx.y*tensor.imageSize() );
-  for (int i=threadIdx.x; i<image_size/2; i+=blockDim.x) {
+  float4* src = reinterpret_cast<float4*>( tensor._dev_data + blockIdx.x*image_size + blockIdx.y*matrix_row_size );
+  float4* dst = reinterpret_cast<float4*>( new_dev_data + blockIdx.x*tensor._channels*tensor.imageSize() + blockIdx.y*tensor.imageSize() );
+  for (int i=threadIdx.x; i<image_size/4; i+=blockDim.x) {
     dst[i] = src[i];
   }
 }
@@ -206,9 +206,9 @@ void Tensor<float>::ConvertFromIm2Col() {
   assert(_pad); // we need the extra padding to make sure that the float4 pointers are aligned
   float* new_dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
 
-  // for now, assume that the image size is height*width padded to even boundary. We will
+  // for now, assume that the image size is height*width padded to 4-boundary. We will
   // store this in member variable later
-  int image_size      = PadToBoundary(_width*_height, 2);
+  int image_size      = PadToBoundary(_width*_height, 4);
   int matrix_row_size = image_size * _num_images;
 
   // launch the kernel
@@ -216,7 +216,9 @@ void Tensor<float>::ConvertFromIm2Col() {
 
   // TODO next time make this the smallest number of warps we need to
   // get things sorted
-  dim3 threads(1024,1,1);
+  int min_warps = ((image_size / 4) % 32 == 0) ? (image_size/4) / 32 : (image_size/4) / 32 + 1;
+  min_warps = std::min(min_warps, 32);
+  dim3 threads(min_warps*32,1,1);
   Kernels::ConvertFromIm2Col<<<blocks, threads>>>(*this, new_dev_data, image_size, matrix_row_size);
   cudaDeviceSynchronize();
 

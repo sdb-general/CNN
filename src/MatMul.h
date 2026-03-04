@@ -21,7 +21,6 @@ Every row of the input matrices should be float4-aligned at the very least...
 namespace Kernels {
 namespace siboehm {
 __global__ void MatMul( unsigned M, unsigned K, unsigned N, float* __restrict__ A, float* __restrict__ B, float* __restrict__ C );
-__global__ void MatMulBatched( unsigned M, unsigned K, unsigned N, float* __restrict__ A, float* __restrict__ B, float* __restrict__ C );
 } // namespace siboehm
 
 namespace Internal {

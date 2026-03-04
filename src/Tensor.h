@@ -6,8 +6,8 @@
 #include "Utils.h"
 
 /*
-  TODO the padding strategy is stupid. We want to get rid of all of it!! Since the padding will
-    be most important when we convert to matrix later anyway.
+  TODO the padding strategy is stupid. We want to get rid of all of it, apart from the padding at
+   the end of the image.
 */
 
 // helper function to calculate the amount of extra padding that we need
@@ -33,6 +33,9 @@ public:
   const int _pad_size;
 
   bool _fast_matvec;
+  
+  // Bool to indicate that we are in strange format. See note (1) above
+  bool _post_gemm;
 
   dtype* _host_data = nullptr;
   dtype* _dev_data = nullptr;
