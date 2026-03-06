@@ -10,6 +10,7 @@ set(TARGET_NAMES
   test_conv_back_pad_large
   test_alternate_conv
   test_cache_line_padding
+  test_im2col_loop
   test_im2col
   test_matmul
 )

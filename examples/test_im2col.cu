@@ -5,10 +5,10 @@
 
 
 int main() {
-  Convolution2D<float> k1(6,128,5,false,2, true);
+  Convolution2D<float> k1(6,128,5,false,2, true, 2);
   k1.RandomFill();
 
-  Tensor<float> input(64, 67, 67, 6, true, false, 1);
+  Tensor<float> input(64, 76, 76, 6, true, false, 1);
   input.RandomFill();
   
   k1.CreateIm2ColMatrices(input);

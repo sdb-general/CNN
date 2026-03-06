@@ -414,17 +414,41 @@ void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
 
   // TODO: blockidx.z for the subsequent images or something...
   if (_size==5 and _stride==1) {
-    // launch
-    Kernels::Im2Col<tile_size,5,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-      input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-    );
+    switch (_padding) {
+      case 0:
+        Kernels::Im2Col<tile_size,5,1,0> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
+        ); break;
+      case 1:
+        Kernels::Im2Col<tile_size,5,1,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
+        ); break;
+      case 2:
+        Kernels::Im2Col<tile_size,5,1,2> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
+        ); break;
+      default:
+        std::cerr << "Haven't got padding " << _padding << " working yet\n"; std::abort();
+    }
     cudaDeviceSynchronize();
   }
   else if (_size==5 and _stride==2) {
-    // launch
-    Kernels::Im2Col<tile_size,5,2> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-      input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-    );
+    switch (_padding) {
+      case 0:
+        Kernels::Im2Col<tile_size,5,2,0> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
+        ); break;
+      case 1:
+        Kernels::Im2Col<tile_size,5,2,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
+        ); break;
+      case 2:
+        Kernels::Im2Col<tile_size,5,2,2> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
+          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
+        ); break;
+      default:
+        std::cerr << "Haven't got padding " << _padding << " working yet\n"; std::abort();
+    }
     cudaDeviceSynchronize();
   }
   else {
