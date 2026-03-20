@@ -12,8 +12,7 @@ __global__ void ReLU(float* in_data, size_t size) {
 
 }
 
-template<>
-Tensor<float>& ReLU(Tensor<float>& input) {
+Tensor& ReLU(Tensor& input) {
   // lazily do everything with x blocks
   dim3 blocks(input.totalSize()/1024+1,1,1);
   dim3 threads(1024,1,1);

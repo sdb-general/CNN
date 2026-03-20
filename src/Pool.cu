@@ -7,7 +7,7 @@ namespace Kernels {
 Should probably try and cache the argmaxes!
 */
 __global__ void
-MaxPool2D(Tensor<float> input, Tensor<float> output) {
+MaxPool2D(Tensor input, Tensor output) {
   // x block for each image
   // y blocks for each channel
   /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
@@ -41,7 +41,7 @@ MaxPool2D(Tensor<float> input, Tensor<float> output) {
 
 // overload, cache the argmaxes. Only should be used for training
 __global__ void
-MaxPool2D(Tensor<float> input, Tensor<float> output, Tensor<float> argmaxes) {
+MaxPool2D(Tensor input, Tensor output, Tensor argmaxes) {
   // x block for each image
   // y blocks for each channel
   /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
@@ -81,7 +81,7 @@ MaxPool2D(Tensor<float> input, Tensor<float> output, Tensor<float> argmaxes) {
 }
 
 __global__ void
-MaxPool2DLoss(Tensor<float> original_input, Tensor<float> output_losses, Tensor<float> pass_back, Tensor<float> argmaxes) {
+MaxPool2DLoss(Tensor original_input, Tensor output_losses, Tensor pass_back, Tensor argmaxes) {
   // x block for each image
   // y blocks for each channel
   /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
@@ -110,8 +110,7 @@ MaxPool2DLoss(Tensor<float> original_input, Tensor<float> output_losses, Tensor<
 
 
 
-template<>
-Tensor<float> MaxPool2D(Tensor<float>& input) {
+Tensor MaxPool2D(Tensor& input) {
   assert(input._width == input._height);
   assert(!input._pad);
 
@@ -120,7 +119,7 @@ Tensor<float> MaxPool2D(Tensor<float>& input) {
   int out_width  = 1 + ( input._width  - ( size-1 ) - 1 ) / stride;
   int out_height = 1 + ( input._height - ( size-1 ) - 1 ) / stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, input._channels, true, input._pad);
+  Tensor output(input._num_images, out_width, out_height, input._channels, true, input._pad);
 
   // launch 1 x block per image, 1 y block per channel
   dim3 blocks(input._num_images, input._channels, 1);
@@ -132,8 +131,7 @@ Tensor<float> MaxPool2D(Tensor<float>& input) {
   return output;
 }
 
-template<>
-Tensor<float> MaxPool2D(Tensor<float>& input, Tensor<float>& argmaxes) {
+Tensor MaxPool2D(Tensor& input, Tensor& argmaxes) {
   assert(input._width == input._height);
   assert(!input._pad);
 
@@ -142,7 +140,7 @@ Tensor<float> MaxPool2D(Tensor<float>& input, Tensor<float>& argmaxes) {
   int out_width  = 1 + ( input._width  - ( size-1 ) - 1 ) / stride;
   int out_height = 1 + ( input._height - ( size-1 ) - 1 ) / stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, input._channels, true, input._pad);
+  Tensor output(input._num_images, out_width, out_height, input._channels, true, input._pad);
 
   // launch 1 x block per image, 1 y block per channel
   dim3 blocks(input._num_images, input._channels, 1);
@@ -154,9 +152,8 @@ Tensor<float> MaxPool2D(Tensor<float>& input, Tensor<float>& argmaxes) {
   return output;
 }
 
-template<>
-Tensor<float> MaxPool2DLoss(Tensor<float>& input, Tensor<float>& out_loss, Tensor<float>& argmaxes) {
-  Tensor<float> passback = input.Like();
+Tensor MaxPool2DLoss(Tensor& input, Tensor& out_loss, Tensor& argmaxes) {
+  Tensor passback = input.Like();
 
   // call the kernel
   dim3 blocks(input._num_images, input._channels, 1);

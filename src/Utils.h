@@ -11,7 +11,6 @@
 #endif
 
 // forward declaration
-template <typename dtype>
 struct Tensor;
 
 // Returns the next int which is divisible by pad_size
@@ -63,8 +62,7 @@ inline void CopyToDev(dtype* dst, dtype* src, size_t size) {
 // Warning - the size must be number of floats!!!
 void CopyDeviceToDevice(float* dst, float* src, size_t size);
 
-template <typename dtype>
-Tensor<dtype> ReduceOverBatch(Tensor<dtype>& input);
+Tensor ReduceOverBatch(Tensor& input);
 
 // Invoke lambda on device
 template <typename Callable>

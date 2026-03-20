@@ -2,7 +2,7 @@
 #include "Utils.h"
 #include <sstream>
 
-static void Print(Tensor<float>& tensor, int row_width) {
+static void Print(Tensor& tensor, int row_width) {
   tensor.CopyToHost();
   std::ostringstream output;
   output << "First few rows from the host array:\n";
@@ -29,7 +29,7 @@ static void Print(Tensor<float>& tensor, int row_width) {
 }
 
 int main() {
-  Tensor<float> ten(8, 33, 33, 5, true, false, 16);
+  Tensor ten(8, 33, 33, 5, true, false, 16);
   ten.RandomFill();
   ten.CopyToHost();
 
@@ -46,7 +46,7 @@ int main() {
   ten.Clear();
 
   // try it again
-  Tensor<float> ten2(8, 33, 33, 5, true, true, 16);
+  Tensor ten2(8, 33, 33, 5, true, true, 16);
   ten2.RandomFill();
   Print(ten2, ten2._width_padding);
   ten2.Clear();

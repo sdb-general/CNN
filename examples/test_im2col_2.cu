@@ -16,7 +16,7 @@ int ceiling_div(int a, int b) {
 }
 
 // let's check the first image
-__global__ void CheckingKernel(Tensor<float> tensor1, Tensor<float> tensor2) {
+__global__ void CheckingKernel(Tensor tensor1, Tensor tensor2) {
   for (int r=0; r<1; r++) {
     for (int c=0; c<1296; c++) {
       if ( tensor1._im2col[ r*1296*64 + c ] != tensor2._im2col[ r*1296*64 + c ] ) {
@@ -26,20 +26,20 @@ __global__ void CheckingKernel(Tensor<float> tensor1, Tensor<float> tensor2) {
   }
 }
 
-void PrepareTensorIm2Col(Convolution2D<float>&, Tensor<float>&);
+void PrepareTensorIm2Col(Convolution2D&, Tensor&);
 
 int main() {
-  Convolution2D<float> k1(6,128,5,false,2, true);
+  Convolution2D k1(6,128,5,false,2, true);
   k1.RandomFill();
 
-  Tensor<float> input(64, 76, 76, 6, true, false, 1);
+  Tensor input(64, 76, 76, 6, true, false, 1);
   input.RandomFill();
 
   // takes around 3ms with 64*6*67*67, as well as stride 1 and no padding accordinb to ncu
-  Tensor<float> output = k1(input);
+  Tensor output = k1(input);
 
   // we need a tensor to write into
-  Tensor<float> output_matmul(output._num_images, output._width, output._height, output._channels, false, true, 4);
+  Tensor output_matmul(output._num_images, output._width, output._height, output._channels, false, true, 4);
 
   // we meed to prepare the convolution matrix
   k1.CreateIm2ColConvMatrix(input);
@@ -48,7 +48,7 @@ int main() {
   PrepareTensorIm2Col(k1, input);
 
   // now we need to do the same thing with the original method
-  Tensor<float> input_normal = input.Like(input._pad);
+  Tensor input_normal = input.Like(input._pad);
 
   Utils::CopyDeviceToDevice( input_normal._dev_data, input._dev_data, input.totalSize() );
 
@@ -90,7 +90,7 @@ int main() {
   output.Clear();
 }
 
-void PrepareTensorIm2Col(Convolution2D<float>& conv, Tensor<float>& tensor) {
+void PrepareTensorIm2Col(Convolution2D& conv, Tensor& tensor) {
   assert(tensor._channels == conv._in_channels);
 
   // This is the common dimension, K. Only needs to be padded to 8

@@ -18,7 +18,6 @@ static int CalculateImagePadding(int padded_width, int height) {
   else return 32-(padded_width*height % 32);
 }
 
-template <typename dtype>
 class Tensor {
 public:
   // number of images
@@ -37,24 +36,24 @@ public:
   // Bool to indicate that we are in strange format. See note (1) above
   bool _post_gemm;
 
-  dtype* _host_data = nullptr;
-  dtype* _dev_data = nullptr;
-  dtype* _im2col = nullptr;
+  float* _host_data = nullptr;
+  float* _dev_data = nullptr;
+  float* _im2col = nullptr;
 
   Tensor() = delete;
-  Tensor(const Tensor<dtype>& other) = default;
+  Tensor(const Tensor& other) = default;
 
   // pad_size is the size of boundary we want the rows to be padded to, typically 8, 16, 32 or something...
   Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad, int pad_size=32);
   __host__ __device__ ~Tensor() {}
-  Tensor(Tensor<dtype>&&) = default;
-  Tensor<dtype>& operator=(Tensor<dtype>&& other);
-  Tensor<dtype>& operator=(const Tensor<dtype>& other) = delete;
+  Tensor(Tensor&&) = default;
+  Tensor& operator=(Tensor&& other);
+  Tensor& operator=(const Tensor& other) = delete;
 
-  bool operator==(const Tensor<dtype>& other);
+  bool operator==(const Tensor& other);
   
   void Clear();
-  void CopyToDevice(dtype* data);
+  void CopyToDevice(float* data);
   void CopyToHost();
   void Pad();
   void Unpad();
@@ -63,15 +62,12 @@ public:
   void AllocIm2ColMatrix(size_t);
   void ConvertFromIm2Col();
 
-  template <typename TargetType>
-  Tensor<TargetType> ConvertType();
-
   void Print() const;
 
-  Tensor<dtype> GetMiniBatch(int batch_id);
+  Tensor GetMiniBatch(int batch_id);
   int GetNumMiniBatches() const { return (_num_images) / _batch_size; }
 
-  Tensor<dtype> Like(bool pad=false) const;
+  Tensor Like(bool pad=false) const;
   void Resize(int rows, int cols, int channels);
 
   // helper functions
@@ -82,16 +78,15 @@ public:
   inline size_t __host__ __device__ totalSize()   const { return _num_images * _width * _height * _channels; }
   inline size_t __host__ __device__ totalSizePadded()   const { return _num_images * (_width_padding * _height + _image_padding) * _channels; }
 
-  inline dtype* __host__ __device__
+  inline float* __host__ __device__
     imageStart(size_t index) const { return (_pad) ? _dev_data + index * channelSize() : _dev_data + index * _channels * _width * _height; }
 
-  inline dtype* __host__ __device__
+  inline float* __host__ __device__
     channelStart(size_t image_index, size_t channel_index) const
     { return imageStart(image_index) + imageSize() * channel_index; }
 };
 
-template <typename dtype>
-inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad, int pad_size)
+inline Tensor::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad, int pad_size)
   : _num_images(num_images), _width(width), _height(height), _channels(channels), _pad(pad),
     _width_padding(PadToBoundary(width, pad_size)), _image_padding( CalculateImagePadding(_width_padding, _height) ),
     _pad_size(pad_size)
@@ -102,19 +97,18 @@ inline Tensor<dtype>::Tensor(int num_images, int width, int height, int channels
   #endif
 
   if (alloc and pad) {
-    _dev_data = Utils::GetDeviceArray<dtype>( totalSizePadded() );
+    _dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
     return; // make sure we only allocate once
   }
   
   // allocate enough space for all of them
   if (alloc) {
-    _dev_data = Utils::GetDeviceArray<dtype>( totalSize() );
+    _dev_data = Utils::GetDeviceArray<float>( totalSize() );
   }
 }
 
 // TODO: add the clear call to a queue for later
-template <typename dtype>
-inline Tensor<dtype>& Tensor<dtype>::operator=(Tensor<dtype>&& other) {
+inline Tensor& Tensor::operator=(Tensor&& other) {
   std::cout << "Calling move assignment\n";
   assert(this!=&other);
   Clear(); // empty out the data we hold if necessary
@@ -128,8 +122,7 @@ inline Tensor<dtype>& Tensor<dtype>::operator=(Tensor<dtype>&& other) {
 }
 
 
-template <typename dtype>
-inline void Tensor<dtype>::Clear() {
+inline void Tensor::Clear() {
   if(_dev_data) {
     cudaFree(_dev_data);
     _dev_data = nullptr;
@@ -145,24 +138,22 @@ inline void Tensor<dtype>::Clear() {
 }
 
 
-template <typename dtype>
 // TODO: this blindly fetches the next lot of data with no bounds checking
-inline void Tensor<dtype>::CopyToDevice(dtype* src_data) {
+inline void Tensor::CopyToDevice(float* src_data) {
   assert(!_pad);
-  cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(dtype), cudaMemcpyHostToDevice);
+  cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(float), cudaMemcpyHostToDevice);
 }
 
-template <typename dtype>
-inline void Tensor<dtype>::CopyToHost() {
+inline void Tensor::CopyToHost() {
   // device data should be the single point of truth
   if (_host_data) delete[] _host_data;
   if (_pad) {
-    _host_data = new dtype[totalSizePadded()];
-    cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSizePadded()*sizeof(dtype), cudaMemcpyDeviceToHost);
+    _host_data = new float[totalSizePadded()];
+    cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSizePadded()*sizeof(float), cudaMemcpyDeviceToHost);
   }
   else {
-    _host_data = new dtype[totalSize()];
-    cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(dtype), cudaMemcpyDeviceToHost);
+    _host_data = new float[totalSize()];
+    cudaMemcpy((void*)_host_data, (void*)_dev_data, totalSize()*sizeof(float), cudaMemcpyDeviceToHost);
   }
 }
 
@@ -178,53 +169,37 @@ inline void Tensor<dtype>::CopyToHost() {
     AND WE NEED TO ACCESS THEIR DATA WITHIN THE KERNELS BY THE OPERATOR[]
 
 */
-template <typename dtype>
-inline Tensor<dtype> Tensor<dtype>::GetMiniBatch(int batch_id) {
-  // second assert is wrong
-  assert(_batch_size>0 and ((int)_num_images) / _batch_size > batch_id);
-  // no sub-batching
-  Tensor<dtype> output(_batch_size, _width, _height, _channels, false);
-  // output.CopyToDevice( _dev_data + batch_id*channelSize() );
-  output._dev_data = _dev_data + batch_id*channelSize();
-  return output;
-}
+// inline Tensor Tensor::GetMiniBatch(int batch_id) {
+  // // second assert is wrong
+  // assert(_batch_size>0 and ((int)_num_images) / _batch_size > batch_id);
+  // // no sub-batching
+  // Tensor output(_batch_size, _width, _height, _channels, false);
+  // // output.CopyToDevice( _dev_data + batch_id*channelSize() );
+  // output._dev_data = _dev_data + batch_id*channelSize();
+  // return output;
+// }
 
 // Should just pass the pad argument to the constructor
-template <typename dtype>
-inline Tensor<dtype> Tensor<dtype>::Like(bool pad) const {
+inline Tensor Tensor::Like(bool pad) const {
   if (pad)
-    return Tensor<dtype>(_num_images, _width, _height, _channels, true, true, _pad_size);
+    return Tensor(_num_images, _width, _height, _channels, true, true, _pad_size);
   else
-    return Tensor<dtype>(_num_images, _width, _height, _channels, true, false, _pad_size);
+    return Tensor(_num_images, _width, _height, _channels, true, false, _pad_size);
 }
 
-template <typename dtype>
-inline void Tensor<dtype>::Resize(int width, int height, int channels) {
+inline void Tensor::Resize(int width, int height, int channels) {
   assert(width*height*channels == channelSize());
   _width    = width;
   _height   = height;
   _channels = channels;
 }
 
-template <typename dtype>
-inline void Tensor<dtype>::AllocIm2ColMatrix(size_t size) {
+inline void Tensor::AllocIm2ColMatrix(size_t size) {
   if (_im2col) {
     // just deallocate if there's something there already
     cudaFree(_im2col);
   }
   size_t normal_size = totalSizePadded();
-  _im2col = Utils::GetDeviceArray<dtype>(size);
+  _im2col = Utils::GetDeviceArray<float>(size);
 }
 
-
-/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
-/*                       Alternate Tensor, channels first!!!                                      */
-/*++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
-
-// let's just make it inherit from the Tensor<float>, since I don't plan to implement the other kind
-// anyway
-// We need to take an existing tensor and re-jig it so that each pixel for each channel is stored
-// sequentially. Maybe this will be faster.
-class TensorSoA : public Tensor<float> {
-
-};

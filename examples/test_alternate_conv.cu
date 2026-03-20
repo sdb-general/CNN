@@ -12,20 +12,20 @@
 */
 
 int main() {
-  Convolution2D<float> k1(6,16,5,false,1, true);
+  Convolution2D k1(6,16,5,false,1, true);
   k1.RandomFill();
-  // Tensor<float> k1_grad(6,5,5,3);
+  // Tensor k1_grad(6,5,5,3);
 
-  // Convolution2D<float> k2(6,16,5,false,2);
+  // Convolution2D k2(6,16,5,false,2);
   // k2.RandomFill();
-  // Tensor<float> k2_grad(16,5,5,6);
+  // Tensor k2_grad(16,5,5,6);
 
-  Tensor<float> input(64, 67, 67, 6, true, false, 1);
+  Tensor input(64, 67, 67, 6, true, false, 1);
   input.RandomFill();
 
-  Tensor<float> out1 = k1(input);
+  Tensor out1 = k1(input);
   // try again with the other version
-  Tensor<float> out_alt = out1.Like(true);
+  Tensor out_alt = out1.Like(true);
   input.Pad();
 
   k1.FastConv(input, out_alt);
@@ -34,12 +34,12 @@ int main() {
   assert(out_alt == out1);
 
   // push it backwards
-  // Tensor<float> y = out2.Like();
+  // Tensor y = out2.Like();
   // y.RandomFill();
 
-  // Tensor<float> loss_tensor1 = MSELossDeriv(out2, y);
-  // Tensor<float> loss_tensor2 = k2.Backward(out1, loss_tensor1, k2_grad);
-  // Tensor<float> loss_tensor3 = k1.Backward(input, loss_tensor2, k1_grad);
+  // Tensor loss_tensor1 = MSELossDeriv(out2, y);
+  // Tensor loss_tensor2 = k2.Backward(out1, loss_tensor1, k2_grad);
+  // Tensor loss_tensor3 = k1.Backward(input, loss_tensor2, k1_grad);
 
   k1.Clear();
   // k2.Clear();

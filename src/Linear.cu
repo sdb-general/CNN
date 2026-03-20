@@ -53,8 +53,7 @@ __global__ void MatVec(const float* __restrict__ M, const float* __restrict__ v,
 
 }
 
-template<>
-Tensor<float>& Linear2D<float>::FastMatVec( const Tensor<float>& input, Tensor<float>& output  ) {
+Tensor& Linear2D::FastMatVec( const Tensor& input, Tensor& output  ) {
 
   dim3 blocks(_out_size/32, input._num_images, 1);
   dim3 threads(32,32,1);
@@ -64,10 +63,9 @@ Tensor<float>& Linear2D<float>::FastMatVec( const Tensor<float>& input, Tensor<f
   return output;
 }
 
-template<>
-Tensor<float> Linear2D<float>::FastMatVec( const Tensor<float>& input ) {
+Tensor Linear2D::FastMatVec( const Tensor& input ) {
   assert(!input._pad);
-  Tensor<float> output(input._num_images, _out_size, 1, 1, true, input._pad);
+  Tensor output(input._num_images, _out_size, 1, 1, true, input._pad);
 
   // call the other overload
   this->FastMatVec( input, output );
@@ -75,8 +73,7 @@ Tensor<float> Linear2D<float>::FastMatVec( const Tensor<float>& input ) {
   return output;
 }
 
-template<>
-Tensor<float>& Linear2D<float>::operator()(const Tensor<float>& input, Tensor<float>& output) {
+Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
   assert(!input._pad and !output._pad);
 
   // TODO: re-introduce the assert!!!
@@ -108,14 +105,13 @@ Tensor<float>& Linear2D<float>::operator()(const Tensor<float>& input, Tensor<fl
   return output;
 }
 
-template<>
-Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
+Tensor Linear2D::operator()(const Tensor& input) {
   // we need to flatten the input
   assert(!input._pad);
   assert(_in_size == input._width*input._height*input._channels);
 
   // 1 (wide) column, flattened. 1 channel
-  Tensor<float> output(input._num_images, _out_size, 1, 1, true, input._pad);
+  Tensor output(input._num_images, _out_size, 1, 1, true, input._pad);
 
   // call the other overload
   this->operator()(input, output);
@@ -123,14 +119,12 @@ Tensor<float> Linear2D<float>::operator()(const Tensor<float>& input) {
   return output;
 }
 
-template<>
-void Linear2D<float>::RandomFill() {
+void Linear2D::RandomFill() {
   Utils::RandomFill(_dev_data, totalSize());
 }
 
 
-template<>
-Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor<float>& output_deriv, Tensor<float>& gradient) {
+Tensor Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor& gradient) {
   assert(output_deriv._width == _out_size);
   assert(input._width == _in_size);
   assert(gradient._width  == _in_size);
@@ -165,7 +159,7 @@ Tensor<float> Linear2D<float>::Backward(const Tensor<float>& input, const Tensor
 
   }
 
-  Tensor<float> backward(input._num_images, _in_size, 1, 1, true, input._pad);
+  Tensor backward(input._num_images, _in_size, 1, 1, true, input._pad);
 
   beta = 0.0;
 

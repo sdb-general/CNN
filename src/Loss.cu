@@ -25,7 +25,7 @@ __global__ void MSELoss(float* output, float* result, int size, float* sum) {
   }
 }
 
-__global__ void MSELossDeriv(Tensor<float> loss, Tensor<float> output, Tensor<float> truth, float scale_factor) {
+__global__ void MSELossDeriv(Tensor loss, Tensor output, Tensor truth, float scale_factor) {
   int gid = blockIdx.x * blockDim.x + threadIdx.x;
   const float factor = 2.0 / scale_factor;
 
@@ -39,7 +39,7 @@ __global__ void MSELossDeriv(Tensor<float> loss, Tensor<float> output, Tensor<fl
 // output is what the network outputs. Result is what we really wanted
 // We won't use this one too much, since we'll need the derivative in tensor
 // form anyhow
-float MSELoss(const Tensor<float>& output, const Tensor<float>& result) {
+float MSELoss(const Tensor& output, const Tensor& result) {
   assert(result.totalSize() == output.totalSize());
 
   // probably wrong
@@ -66,10 +66,10 @@ float MSELoss(const Tensor<float>& output, const Tensor<float>& result) {
   return loss / N;
 }
 
-Tensor<float> MSELossDeriv(const Tensor<float>& output, const Tensor<float>& truth) {
+Tensor MSELossDeriv(const Tensor& output, const Tensor& truth) {
   assert(truth.totalSize() == output.totalSize());
 
-  Tensor<float> loss = output.Like();
+  Tensor loss = output.Like();
 
   dim3 blocks( 1 + truth.totalSize() / 1024,1,1);
   dim3 threads(1024,1,1);
@@ -82,7 +82,7 @@ Tensor<float> MSELossDeriv(const Tensor<float>& output, const Tensor<float>& tru
 On the fly loss calculation for the relu layer. If the input to this
 layer was <= 0, then set this gradient to 0.
 */
-void ReLULoss(Tensor<float>& input, Tensor<float>& loss){
+void ReLULoss(Tensor& input, Tensor& loss){
   assert(input.totalSize() == loss.totalSize());
   float* input_ptr = input._dev_data;
   float* loss_ptr  = loss._dev_data;

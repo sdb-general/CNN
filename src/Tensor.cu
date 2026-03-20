@@ -5,7 +5,7 @@
 
 // The intention here is that we do random fill on a tensor, but make sure
 // that the padded regions (ie the "rest" of the rows) are left to be 0
-__global__ void RandomFillWithPadding(float* dev_data, int width, int padded_width, int seed, int totalSize, Tensor<float> tensor) {
+__global__ void RandomFillWithPadding(float* dev_data, int width, int padded_width, int seed, int totalSize, Tensor tensor) {
   int tid = blockIdx.x * blockDim.x + threadIdx.x;
   if (tid < totalSize) {
     curandStatePhilox4_32_10_t state;
@@ -27,7 +27,7 @@ __global__ void RandomFillWithPadding(float* dev_data, int width, int padded_wid
 
 namespace Kernels{
 // I don't need this one to be fast, since it's for performance
-__global__ void ConvertFromIm2Col(Tensor<float> tensor, float* new_dev_data, int image_size, int matrix_row_size) {
+__global__ void ConvertFromIm2Col(Tensor tensor, float* new_dev_data, int image_size, int matrix_row_size) {
   // We're doing all float2 loads here
   // TODO: Make sure that we can manage float4 loads. Notably the padding to even boundaries alone is not enough
   // move blockIdx.x cols across to skip images. Move blockIdx.y cols down to skip channels
@@ -40,8 +40,7 @@ __global__ void ConvertFromIm2Col(Tensor<float> tensor, float* new_dev_data, int
 
 } // namespace Kernels
 
-template<>
-bool Tensor<float>::operator==(const Tensor<float>& other) {
+bool Tensor::operator==(const Tensor& other) {
   if (_width!=other._width or _height!=other._height) {
     std::cerr << "wrong width or height\n";
     return false;
@@ -64,20 +63,17 @@ __global__ void PrintKernel(float* data) {
   if (true) {}
 }
 
-template<>
-void Tensor<float>::Print() const {
+void Tensor::Print() const {
   PrintKernel<<<1,1>>>(_dev_data);
 };
 
-template<>
-void Tensor<float>::Zero() {
+void Tensor::Zero() {
   float* ptr = _dev_data;
   auto fcn = [ptr] __device__ (int idx) { ptr[idx] = 0.0; };
   Utils::LambdaKernel1DWrapper(fcn, totalSize());
 }
 
-template<>
-void Tensor<float>::RandomFill() {
+void Tensor::RandomFill() {
   static int static_seed = 0; static_seed++;
   if (_pad) {
     dim3 blocks(totalSizePadded()/64 + 1, 1, 1);
@@ -90,7 +86,7 @@ void Tensor<float>::RandomFill() {
 }
 
 namespace Kernels{
-__global__ void PadToCacheLine( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, Tensor<float> tensor ) {
+__global__ void PadToCacheLine( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, Tensor tensor ) {
   // x blocks cover the images. y blocks cover the channels.
   // calculate offset to start
   float* src = old_dev_data
@@ -111,7 +107,7 @@ __global__ void PadToCacheLine( float* __restrict__ old_dev_data, float* __restr
   }
 }
 
-__global__ void UnpadFromCacheLine( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, Tensor<float> tensor ) {
+__global__ void UnpadFromCacheLine( float* __restrict__ old_dev_data, float* __restrict__ new_dev_data, Tensor tensor ) {
   // x blocks cover the images. y blocks cover the channels.
   // calculate offset to start
   float* src = old_dev_data
@@ -134,8 +130,7 @@ __global__ void UnpadFromCacheLine( float* __restrict__ old_dev_data, float* __r
 } // namespace Kernels
 
 // Pad a non-aligned image to the cache line...
-template<>
-void Tensor<float>::Pad() {
+void Tensor::Pad() {
   assert(!_pad);
   // assert(_width!=_width_padding);
 
@@ -157,8 +152,7 @@ void Tensor<float>::Pad() {
 }
 
 
-template<>
-void Tensor<float>::Unpad() {
+void Tensor::Unpad() {
   assert(_pad);
 
   // Commenting this out, because now padding can just mean end-of-image padding
@@ -200,8 +194,7 @@ assign a new one, and free the old one...
 TODO: the name is a misnomer. We are actually converted from CNHW to NCHW format. Maybe should
   WH instead, but point is still there
 */
-template<>
-void Tensor<float>::ConvertFromIm2Col() {
+void Tensor::ConvertFromIm2Col() {
   assert(_num_images % 64 == 0);
   assert(_pad); // we need the extra padding to make sure that the float4 pointers are aligned
   float* new_dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );

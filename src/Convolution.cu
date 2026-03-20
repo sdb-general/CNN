@@ -19,7 +19,7 @@ namespace Kernels {
   This is the canonical working convolution. Albeit very slowly.
 */
 __global__ void
-Convolution2D(Tensor<float> input, Tensor<float> output, Convolution2D<float> conv) {
+Convolution2D(Tensor input, Tensor output, Convolution2D conv) {
   // x and y blocks to cover the whole image
   int bid_x = blockIdx.x; int tid_x = threadIdx.x + blockDim.x * bid_x ;
   int bid_y = blockIdx.y; int tid_y = threadIdx.y + blockDim.y * bid_y;
@@ -149,7 +149,7 @@ Convolution2DSmem(float* __restrict__ input, float* __restrict__ output, const f
 // Just run with one block of 32 threads. The output is 5x5
 // Need one x block per out_channel and one y block per in_channel
 __global__ void
-Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convolution2D<float> gradient ) {
+Convolution2DGradient( Tensor input, Tensor output_deriv, ::Convolution2D gradient ) {
   // x blocks for subsequent filters
   int bid_x = blockIdx.x; int tid_x = threadIdx.x;
   int bid_y = blockIdx.y; // int tid_y = threadIdx.y;
@@ -208,7 +208,7 @@ Convolution2DGradient( Tensor<float> input, Tensor<float> output_deriv, ::Convol
 // One large, flattened x block to cover the whole image, one y block per channel and finally
 // one z block per image!
 __global__ void
-Convolution2DBackprop( Tensor<float> loss, Tensor<float> passback, ::Convolution2D<float> conv ) {
+Convolution2DBackprop( Tensor loss, Tensor passback, ::Convolution2D conv ) {
   // using flat x blocks to cover the whole image
   int bid_x = blockIdx.x;
   int tid_x = (threadIdx.x + blockDim.x * bid_x) % passback._width;
@@ -257,8 +257,7 @@ __global__ void ConvertConvolutionToMatrix(float* __restrict__ dev_data, float* 
 } // namespace Kernels
 
 
-template<>
-Tensor<float>& Convolution2D<float>::operator()( const Tensor<float>& input, Tensor<float>& output ) {
+Tensor& Convolution2D::operator()( const Tensor& input, Tensor& output ) {
   assert(output._channels == _out_channels);
 
   // assumes the image is square
@@ -273,20 +272,18 @@ Tensor<float>& Convolution2D<float>::operator()( const Tensor<float>& input, Ten
 }
 
 
-template<>
-Tensor<float> Convolution2D<float>::operator()(const Tensor<float>& input) {
+Tensor Convolution2D::operator()(const Tensor& input) {
   int out_width  = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
   int out_height = 1 + ( input._height + 2*_padding - ( _size-1 ) - 1 ) / _stride;
 
-  Tensor<float> output(input._num_images, out_width, out_height, _out_channels, true, input._pad, input._pad_size);
+  Tensor output(input._num_images, out_width, out_height, _out_channels, true, input._pad, input._pad_size);
 
   // Call the other overload
   this->operator()(input, output);
   return output;
 }
 
-template<>
-Tensor<float>& Convolution2D<float>::FastConv( const Tensor<float>& input, Tensor<float>& output ) {
+Tensor& Convolution2D::FastConv( const Tensor& input, Tensor& output ) {
   assert(output._channels == _out_channels);
   assert(input._pad and output._pad);
   assert(input._channels == _in_channels and output._channels == _out_channels);
@@ -311,13 +308,11 @@ Tensor<float>& Convolution2D<float>::FastConv( const Tensor<float>& input, Tenso
   return output;
 }
 
-template<>
-void Convolution2D<float>::RandomFill() {
+void Convolution2D::RandomFill() {
   Utils::RandomFill(_dev_data, totalSize());
 }
 
-template<>
-Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>& output_deriv, Tensor<float>& gradient) {
+Tensor Convolution2D::Backward(Tensor& input, Tensor& output_deriv, Tensor& gradient) {
   assert(input._num_images == output_deriv._num_images);
   assert(input._channels == _in_channels);
   assert(gradient._width == _size);
@@ -325,7 +320,7 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   assert(gradient._channels == _in_channels);
   assert(!input._pad);
 
-  Convolution2D<float> dW(_in_channels, _out_channels, _size, false, _stride, false, _padding);
+  Convolution2D dW(_in_channels, _out_channels, _size, false, _stride, false, _padding);
   // steal the dev data from the gradient tensor that we pass in. Eventually this will be a member
   // variable, rather than coming in by reference. But this works for the tests for now
   dW._dev_data = gradient._dev_data;
@@ -339,7 +334,7 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
   /*                       full conv for the return tensor                               */
   /*+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++*/
 
-  Tensor<float> passback = input.Like();
+  Tensor passback = input.Like();
 
   // One flattened x block to cover the whole image, one y block per channel and finally
   // one z block per image
@@ -354,8 +349,7 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
 /*
 Might be best to make a tensor object!!!
 */
-template<>
-void Convolution2D<float>::CreateIm2ColConvMatrix(Tensor<float>& input) {
+void Convolution2D::CreateIm2ColConvMatrix(Tensor& input) {
   assert(input._channels == _in_channels);
 
   // allocate if we need. the size won't change, but the values might (i.e. once
@@ -387,8 +381,7 @@ void Convolution2D<float>::CreateIm2ColConvMatrix(Tensor<float>& input) {
   cudaDeviceSynchronize();
 }
 
-template<>
-void Convolution2D<float>::CreateIm2ColTensorMatrix(Tensor<float>& input) {
+void Convolution2D::CreateIm2ColTensorMatrix(Tensor& input) {
   assert(input._channels == _in_channels);
 
   // This is the common dimension, K. Only needs to be padded to 8

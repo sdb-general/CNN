@@ -8,10 +8,10 @@
 #include "Utils.h"
 
 int main() {
-  Tensor<float> input(15, 12*32, 1, 1, true, false);
+  Tensor input(15, 12*32, 1, 1, true, false);
   Utils::RandomFill( input._dev_data, input.totalSize() );
 
-  Linear2D<float> linear(12*32, 5*32);
+  Linear2D linear(12*32, 5*32);
   linear.RandomFill();
 
   auto slow = linear(input);

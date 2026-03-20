@@ -6,10 +6,10 @@
 
 int main() {
   for (int in_size=50; in_size<140; in_size++) {
-    Convolution2D<float> k1(6,128,5,false,2, true, 2);
+    Convolution2D k1(6,128,5,false,2, true, 2);
     k1.RandomFill();
   
-    Tensor<float> input(64, in_size, in_size, 6, true, false, 1);
+    Tensor input(64, in_size, in_size, 6, true, false, 1);
     input.RandomFill();
     
     k1.CreateIm2ColConvMatrix(input);
@@ -17,14 +17,14 @@ int main() {
     cudaDeviceSynchronize();
   
     // takes around 3ms with 64*6*67*67, as well as stride 1 and no padding accordinb to ncu
-    Tensor<float> output = k1(input);
+    Tensor output = k1(input);
 
     const int num_tiles = (output._width%32==0) ? output._width/32 : 1+output._width/32;
     std::cout << "\n\n+++Starting image size " << in_size
       << ". Output size is " << output._width << " and we need " << num_tiles << " block tiles to cover+++\n\n\n";
 
     // we need a tensor to write into
-    Tensor<float> output_matmul = output.Like(true);
+    Tensor output_matmul = output.Like(true);
     output_matmul.Clear();
     
     // k1._N is the total number of pixels in each image

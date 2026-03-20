@@ -4,38 +4,38 @@
 #include "Loss.h"
 
 int main () {
-  Convolution2D<float> k1(3,8,5,true,1,true,2);
+  Convolution2D k1(3,8,5,true,1,true,2);
   k1.RandomFill();
 
   // gradients
-  Tensor<float> k1_grad(8,5,5,3, true, false);
+  Tensor k1_grad(8,5,5,3, true, false);
 
-  Convolution2D<float> k2(8,16,5,true,3,true,2);
+  Convolution2D k2(8,16,5,true,3,true,2);
   k2.RandomFill();
-  Tensor<float> k2_grad(16,5,5,8, true, false);
+  Tensor k2_grad(16,5,5,8, true, false);
 
-  Tensor<float> input(64,32,32,3, true, false);
+  Tensor input(64,32,32,3, true, false);
   input.RandomFill();
 
   // "desired" output
-  Tensor<float> y(64,3,3,16, true, false);
+  Tensor y(64,3,3,16, true, false);
   y.RandomFill();
 
   // Now convolute
-  Tensor<float> out1    = k1(input);
-  Tensor<float> argmax1 = out1.Like();
-  Tensor<float> out2     = MaxPool2D(out1, argmax1);
-  Tensor<float> out3     = k2(out2);
-  Tensor<float> argmax3 = out3.Like();
-  Tensor<float> out4     = MaxPool2D(out3, argmax3);
+  Tensor out1    = k1(input);
+  Tensor argmax1 = out1.Like();
+  Tensor out2     = MaxPool2D(out1, argmax1);
+  Tensor out3     = k2(out2);
+  Tensor argmax3 = out3.Like();
+  Tensor out4     = MaxPool2D(out3, argmax3);
 
   // calculate loss
-  Tensor<float> loss_tensor1 = MSELossDeriv(out4, y);
-  Tensor<float> loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1, argmax3);
+  Tensor loss_tensor1 = MSELossDeriv(out4, y);
+  Tensor loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1, argmax3);
   ReLULoss(out3, loss_tensor2);
-  Tensor<float> loss_tensor3 = k2.Backward(out2, loss_tensor2, k2_grad);
-  Tensor<float> loss_tensor4 = MaxPool2DLoss(out1, loss_tensor3, argmax1);
-  Tensor<float> loss_tensor5 = k1.Backward(input, loss_tensor4, k1_grad);
+  Tensor loss_tensor3 = k2.Backward(out2, loss_tensor2, k2_grad);
+  Tensor loss_tensor4 = MaxPool2DLoss(out1, loss_tensor3, argmax1);
+  Tensor loss_tensor5 = k1.Backward(input, loss_tensor4, k1_grad);
 
   k1.Clear();
   k2.Clear();

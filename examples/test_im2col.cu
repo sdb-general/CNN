@@ -5,10 +5,10 @@
 
 
 int main() {
-  Convolution2D<float> k1(6,128,5,false,2, true);
+  Convolution2D k1(6,128,5,false,2, true);
   k1.RandomFill();
 
-  Tensor<float> input(64, 76, 76, 6, true, false, 1);
+  Tensor input(64, 76, 76, 6, true, false, 1);
   input.RandomFill();
   
   k1.CreateIm2ColConvMatrix(input);
@@ -16,10 +16,10 @@ int main() {
   cudaDeviceSynchronize();
 
   // takes around 3ms with 64*6*67*67, as well as stride 1 and no padding accordinb to ncu
-  Tensor<float> output = k1(input);
+  Tensor output = k1(input);
 
   // we need a tensor to write into
-  Tensor<float> output_matmul = output.Like(true);
+  Tensor output_matmul = output.Like(true);
   output_matmul.Clear();
   
   // k1._N is the total number of pixels in each image
