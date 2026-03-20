@@ -5,14 +5,15 @@
 
 
 int main() {
-  for (int in_size=50; in_size<180; in_size++) {
+  for (int in_size=50; in_size<140; in_size++) {
     Convolution2D<float> k1(6,128,5,false,2, true, 2);
     k1.RandomFill();
   
     Tensor<float> input(64, in_size, in_size, 6, true, false, 1);
     input.RandomFill();
     
-    k1.CreateIm2ColMatrices(input);
+    k1.CreateIm2ColConvMatrix(input);
+    k1.CreateIm2ColTensorMatrix(input);
     cudaDeviceSynchronize();
   
     // takes around 3ms with 64*6*67*67, as well as stride 1 and no padding accordinb to ncu

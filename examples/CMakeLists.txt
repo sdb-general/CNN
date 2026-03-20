@@ -12,6 +12,7 @@ set(TARGET_NAMES
   test_cache_line_padding
   test_im2col_loop
   test_im2col
+  test_im2col_2
   test_matmul
 )
 

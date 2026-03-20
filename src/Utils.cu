@@ -46,6 +46,28 @@ __global__ void Compare(float* a, float* b, bool* output, int total_size) {
   }
 }
 
+// unused
+template<bool use_float4>
+__global__ void CopyDeviceToDevice(float* dst, float* src, size_t size);
+
+template<>
+__global__ void CopyDeviceToDevice<true>(float* dst, float* src, size_t size) {
+  unsigned gid = blockIdx.x*blockDim.x + threadIdx.x;
+
+  if ( 4*gid < size ) {
+    *( reinterpret_cast<float4*>( dst + gid ) ) = *( reinterpret_cast<float4*>( src + gid ) );
+  }
+}
+
+template<>
+__global__ void CopyDeviceToDevice<false>(float* dst, float* src, size_t size) {
+  unsigned gid = blockIdx.x*blockDim.x + threadIdx.x;
+
+  if ( gid < size ) {
+    dst[gid] = src[gid];
+  }
+}
+
 }
 
 void Utils::RandomFill(float* dev_array, int size, int seed) {
@@ -89,3 +111,8 @@ bool Utils::Compare(float* a, float* b, size_t size) {
 
   return output;
 }
+
+void Utils::CopyDeviceToDevice(float* dst, float* src, size_t size) {
+  cudaMemcpy( (void*)dst, (void*)src, size*sizeof(float), cudaMemcpyDeviceToDevice );
+}
+

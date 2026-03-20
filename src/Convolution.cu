@@ -355,10 +355,8 @@ Tensor<float> Convolution2D<float>::Backward(Tensor<float>& input, Tensor<float>
 Might be best to make a tensor object!!!
 */
 template<>
-void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
+void Convolution2D<float>::CreateIm2ColConvMatrix(Tensor<float>& input) {
   assert(input._channels == _in_channels);
-  // assert(_stride==1);
-  // assert(input._pad);
 
   // allocate if we need. the size won't change, but the values might (i.e. once
   // we have updated the weights after a round of training)
@@ -371,6 +369,11 @@ void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
   // This is the common dimension, K. Only needs to be padded to 8
   int row_size_A = PadToBoundary(_size*_size*_in_channels, 8);
   int col_size_A = PadToBoundary(_out_channels, 128);
+  int output_image_width = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
+  int row_size_matrix  = PadToBoundary(output_image_width*output_image_width, 4);
+
+  // Store these sizes for later
+  _M = col_size_A; _K = row_size_A; _N = row_size_matrix;
 
   _im2col_matrix = Utils::GetDeviceArray<float>( row_size_A*col_size_A );
   // we can't just copy the bytes over, since the rows must be padded too
@@ -382,14 +385,18 @@ void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
   dim3 threads(32,1,1);
   Kernels::ConvertConvolutionToMatrix<<<blocks, threads>>>(_dev_data, _im2col_matrix, _in_channels, _size, row_size_A);
   cudaDeviceSynchronize();
+}
 
-  // let's do the same with the tensor. we do this in the convolution class since the size
-  // of the data we need depends on the size of the convoltuion. makes more sense to put
-  // it here. We have access to the attributes of the tensor class anyway
+template<>
+void Convolution2D<float>::CreateIm2ColTensorMatrix(Tensor<float>& input) {
+  assert(input._channels == _in_channels);
+
+  // This is the common dimension, K. Only needs to be padded to 8
+  int row_size_A = PadToBoundary(_size*_size*_in_channels, 8);
+  int col_size_A = PadToBoundary(_out_channels, 128);
 
   // how wide do we want our rows?
   int output_image_width = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
-
   // this is the actual width of the column in our fancy matrix...
   // We want it to be (out_image_width*out_image_height), padded to 32 float boundary
 
@@ -398,7 +405,7 @@ void Convolution2D<float>::CreateIm2ColMatrices(Tensor<float>& input) {
   assert(input._num_images % 32 == 0);
   int row_size_matrix  = PadToBoundary(output_image_width*output_image_width, 4);
   int col_size_matrix  = row_size_A; // this is the common dimension, which we don't need to pad!!!
-  
+
   // Store these sizes for later
   _M = col_size_A; _K = row_size_A; _N = row_size_matrix;
 

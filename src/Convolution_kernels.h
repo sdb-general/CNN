@@ -1,5 +1,4 @@
 #pragma once
-#include <iostream>
 
 namespace Kernels {
 
@@ -30,23 +29,28 @@ namespace Kernels {
     | all pixels of image 0, channel 1 | all pixels of image 1 channel 1 | all pixels of image 2 channel 1 | ...
     | all pixels of image 0, channel 2 | all pixels of image 1 channel 2 | all pixels of image 2 channel 2 | ...
 
-  This is pretty wasteful in a lot of cases, especially for stride > 1.
-  The reason being, is if we just slightly run over one warp's width (i.e. the output size is 33) then
-  we ask for a whole extra block, which sucks.
+  We try this one again. Our tiles should cover the width of the entire image (i.e. we must load an entire row
+  every time. This will require some looping.)
 
-  Let's say then we are writing 33*33*in_channels values. For in_channels==6 this makes 6534. We can easily handle this
-  with one block. Sure, it uses a lot of shared memory, but nowhere near the max.
+  But still, the width of the tile need to be a compile-time constant
 
-  General idea: flatten the threads of the block to match all of the output columns. Then write each channel with a loop.
-  For the example of 33*33, then we consume only one extra warp, as opposed to a whole extra block.
+  What would be wrong with templating the in_width of the tensor that we feed in? We can deduce the output
+  width from there.... I think that will be fine!!
 
-  Then, when do we switch over to using two blocks in the x direction?
+  First: Design a strategy for loading either the whole image or looping over the rows, depending on the size
+  Second: Design some templates that trigger wider loads based on that
+
+  I think we should use the x blocks to tile the image vertically. I.e. we always load the whole row, but not all
+  of the columns. Subsequent x block should handle the rest.
+
+  But the, what size should the shared memory be??
 */
 template<unsigned thread_tile, unsigned kernel_size, unsigned stride, int padding>
 __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const int in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size) {
   static_assert(kernel_size>1);
   static_assert(padding>=0);
   static_assert(thread_tile==32 or thread_tile==16 or thread_tile==8); // yes this is ugly
+  static_assert(stride==1 or stride==2 or stride==4);
   
   const unsigned tile_size = thread_tile*stride + kernel_size - 1;
   const unsigned tid_x     = blockIdx.x*blockDim.x+threadIdx.x;
@@ -71,7 +75,6 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
                                         src[i*in_rowsize + j] : 0.0f;
         }
         else {
-          // prefetch[ i*tile_size + j ] = ( blockIdx.x*thread_tile + j < in_rowsize ) and ( blockIdx.y*thread_tile + i < in_rowsize ) ?
           prefetch[ i*tile_size + j ] = ( (blockIdx.x*thread_tile*stride + j) >= padding )             and ( (blockIdx.y*thread_tile*stride + i) >= padding )             and
                                         ( (blockIdx.x*thread_tile*stride + j) < in_rowsize + padding ) and ( (blockIdx.y*thread_tile*stride + i) < in_rowsize + padding ) ?
                                         src[(i-padding)*in_rowsize + (j-padding)] : 0.0f;
@@ -100,6 +103,86 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
     } // if we should write
     __syncthreads();
   } // channel loop
+}
+
+// new strategy: we just set the smem to be a fixed size, which we will later add the capability to shrink dynamically.
+// if the input is so large that we cannot write all of the output pixels in one block, then we just load enough
+// floats to compute half of the output values.
+//
+// x blocks should handle the vertical tiling. Maybe we get the y blocks to handle subsequent channels
+//
+// This won't work forever. We will need to increase this as we get the largest inputs, so we can write out a few rows at least
+//
+// For now, we cap each block at 8 warps
+//
+// We also pre-calculate the number of output rows, and pass that in as a param
+//
+// We wanna load fast from gmem. So we just blindly load all of the input tensor,
+// and perform the logic for padding when we are loading from smem
+
+
+
+// This is faster, but does not support padding, and we need to make sure that the shared array size can be 
+// configured with templates
+
+// TODO: WIDER LOADS FROM SMEM!!!
+//
+template <unsigned kernel_size, unsigned stride, unsigned padding>
+__global__ void Im2Col2(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const int in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size, const unsigned num_outrows) {
+  static_assert(kernel_size>1);
+  static_assert(padding==0);
+  static_assert(stride==1 or stride==2 or stride==4);
+
+  // TODO: fix this so it takes template params
+  __shared__ float prefetch[28*76];
+
+  // ignore the input channels. handle those with the y block
+  // move down some rows based on our x block number
+  //
+  // TODO: the row offset calculation will FAIL if we increase the padding. Should be moved up
+  //  by the same number of rows as the padding... 
+  //
+  float* src = tensor_data + blockIdx.x*in_rowsize*num_outrows*stride + blockIdx.y*in_imagesize + blockIdx.z*in_imagesize*in_channels;
+  float* image_end = tensor_data + blockIdx.y*in_imagesize + blockIdx.z*in_imagesize*in_channels + in_imagesize;
+
+  // now, we need to load as many floats as we can get our hands on
+  //
+  // sequential threads get sequential ids; spills over into next warp
+  unsigned block_global_tid = blockDim.x*threadIdx.y + threadIdx.x;
+
+  unsigned num_rows_to_load = num_outrows*stride + kernel_size - 1;
+
+  for (int i=4*block_global_tid; i<num_rows_to_load*in_rowsize and src+i<image_end; i+=4*blockDim.x*blockDim.y) {
+    *(reinterpret_cast<float4*>( prefetch + i )) = *( reinterpret_cast<float4*>( src + i ) );
+  }
+
+  __syncthreads();
+
+  // block 0 should calculate rows 0->11, block 1 should compute rows 12->23 and block 2 should compute rows 24->35
+  //                    next batch               next channel                                                next tile of the image - handled below
+  float* dst = im2col + blockIdx.z*out_rowsize + blockIdx.y*kernel_size*kernel_size*out_rowsize*batch_size; // + blockIdx.x*out_image_width*num_outrows;
+
+  const unsigned total_output_pixels = out_image_width * out_image_width;
+
+  for (int t=block_global_tid; t<num_outrows*out_image_width and blockIdx.x*num_outrows*out_image_width + t < total_output_pixels; t+=blockDim.x*blockDim.y) {
+    // we need to calculate row and column offset, both in gmem (writing back to the matrix) 
+    // and smem (fetching from the tile we already loaded)
+    
+    // this should be the row we want in smem
+    const unsigned lRow = t / out_image_width;
+    const unsigned lCol = t % out_image_width;
+
+    // note that we will have to multiply these by stride!! To get the correct row/col
+    #pragma unroll
+    for (int i=0; i<kernel_size; i++) {
+      #pragma unroll
+      for (int j=0; j<kernel_size; j++) {
+        // output destinations should be consecutive! But should be offset by stride in the prefetching array
+        (dst + (i*kernel_size + j)*out_rowsize*batch_size)[ (blockIdx.x*num_outrows + lRow)*out_image_width + (lCol) ] = (prefetch + lRow*in_rowsize*stride + lCol*stride )[ i*in_rowsize + j ];
+      }
+    }
+  }
+  
 }
 
 } // namespace kernels

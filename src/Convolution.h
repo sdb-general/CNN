@@ -53,7 +53,8 @@ struct Convolution2D {
   // Create Im2Col for later use in GEMM. Note this doesn't really do anything special,
   // as the layout is identical. We use it anyway, since it makes sure that each of
   // the filters gets its own cache line, or at least its own sector...
-  void CreateIm2ColMatrices(Tensor<dtype>& input);
+  void CreateIm2ColConvMatrix(Tensor<dtype>& input);
+  void CreateIm2ColTensorMatrix(Tensor<dtype>& input);
 
   Tensor<dtype> Backward(Tensor<dtype>& input, Tensor<dtype>& output_deriv, Tensor<dtype>& gradient);
 
