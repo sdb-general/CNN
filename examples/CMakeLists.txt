@@ -14,6 +14,7 @@ set(TARGET_NAMES
   test_im2col
   test_im2col_2
   test_matmul
+  test_gemm_conversion
 )
 
 # Loop over each target name in the list

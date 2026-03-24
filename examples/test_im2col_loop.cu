@@ -1,3 +1,6 @@
+#ifdef UNDEFINED_CONDITION
+
+
 #include "Convolution.h"
 #include "Utils.h"
 #include "Tensor.h"
@@ -53,3 +56,8 @@ int main() {
     output.Clear();
   }
 }
+
+#else 
+int main() {}
+
+#endif

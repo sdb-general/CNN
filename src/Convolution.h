@@ -17,8 +17,6 @@ struct Convolution2D {
   bool   _with_relu;
   bool _owns_data;
 
-  unsigned _M, _N, _K;
-
   Convolution2D(int in_channels, int out_channels, int size, bool with_relu=true, int stride=1, bool alloc=true, int padding=0);
   Convolution2D() = delete;
   Convolution2D(const Convolution2D&) = default;
@@ -33,6 +31,8 @@ struct Convolution2D {
   Tensor  operator()( const Tensor& in );
 
   // additional version to use the faster smem kernel
+  // TODO: delete this and just re-implement the appropriate
+  //  operator in a child class
   Tensor& FastConv( const Tensor& in, Tensor& out );
 
   void CopyToDevice(float* data);
@@ -40,11 +40,6 @@ struct Convolution2D {
   void CopyToHost();
   void RandomFill();
   void Clear();
-
-  // Returns empty tensor, same size as the output should be
-  Tensor Like(Tensor&) const;
-
-  Convolution2D Flip();
 
   // Create Im2Col for later use in GEMM. Note this doesn't really do anything special,
   // as the layout is identical. We use it anyway, since it makes sure that each of

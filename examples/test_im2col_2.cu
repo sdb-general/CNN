@@ -1,3 +1,6 @@
+// disabling for now!
+#ifdef UNDEFINED_CONDITION
+
 #include "Convolution.h"
 #include "Utils.h"
 #include "Tensor.h"
@@ -132,3 +135,9 @@ void PrepareTensorIm2Col(Convolution2D& conv, Tensor& tensor) {
   );
   cudaDeviceSynchronize();
 }
+
+
+#else 
+int main() {}
+
+#endif

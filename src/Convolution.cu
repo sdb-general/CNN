@@ -66,28 +66,6 @@ Convolution2D(Tensor input, Tensor output, Convolution2D conv) {
   }
 }
 
-// this will need templating since we will be assuming that the width is 5
-/*
-  Q: how do we calculate, given an output pixel, where the convolution "starts"?
-
-  1st attempt. Let's try:
-    - flat block. only 32 x threads in the x block
-    - we want to write 32 output pixels to the output image
-        - the final block on a row should compute the "leftover" stuff
-    - subsequent x blocks should tile the input image (returning to load subsequent channels)
-    - subsequent y blocks should handle different filters
-    - subsequent z blocks handle each image
-
-  For now, we reuse the tensor inputs in arguments of the convolution. But once it works, we can 
-  try and do some fancy stuff computing it on-the-fly
-
-  this is where padding each tensor row to cache-line might really come in handy......
-
-  // todo - relu
-
-  each block should have 8x8 threads...
-  or rather, 8x8x16 so that the z threads handle the output channels
-*/
 __global__ void
 Convolution2DSmem(float* __restrict__ input, float* __restrict__ output, const float* __restrict__ kernel,
   int kernel_size, int in_channels, int out_channels, int stride, int padding, int in_image_size, int in_image_width, int in_image_width_padding,
@@ -348,7 +326,12 @@ Tensor Convolution2D::Backward(Tensor& input, Tensor& output_deriv, Tensor& grad
 
 /*
 Might be best to make a tensor object!!!
+
+We are kicking this out
 */
+
+#ifdef UNDEFINED_CONDITION // DISABLE THESE METHODS FOR NOW!!!
+
 void Convolution2D::CreateIm2ColConvMatrix(Tensor& input) {
   assert(input._channels == _in_channels);
 
@@ -456,3 +439,4 @@ void Convolution2D::CreateIm2ColTensorMatrix(Tensor& input) {
     std::abort();
   }
 }
+#endif
