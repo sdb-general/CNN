@@ -226,6 +226,7 @@ Convolution2DBackprop( Tensor loss, Tensor passback, ::Convolution2D conv ) {
   }
 }
 
+// Can probably delete this eventually
 __global__ void ConvertConvolutionToMatrix(float* __restrict__ dev_data, float* __restrict__ matrix,
   int in_channels, int kernel_size, int row_size) {
   for (int i= threadIdx.x; i<kernel_size*kernel_size*in_channels; i+= blockDim.x )

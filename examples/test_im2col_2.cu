@@ -53,7 +53,7 @@ int main() {
   // now we need to do the same thing with the original method
   Tensor input_normal = input.Like(input._pad);
 
-  Utils::CopyDeviceToDevice( input_normal._dev_data, input._dev_data, input.totalSize() );
+  Utils::CopyDeviceToDevice<float>( input_normal._dev_data, input._dev_data, input.totalSize() );
 
   // now we need to prepare this matrix for gemm
   k1.CreateIm2ColTensorMatrix(input_normal);

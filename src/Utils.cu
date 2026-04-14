@@ -112,7 +112,3 @@ bool Utils::Compare(float* a, float* b, size_t size) {
   return output;
 }
 
-void Utils::CopyDeviceToDevice(float* dst, float* src, size_t size) {
-  cudaMemcpy( (void*)dst, (void*)src, size*sizeof(float), cudaMemcpyDeviceToDevice );
-}
-

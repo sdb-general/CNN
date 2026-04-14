@@ -96,6 +96,7 @@ inline Tensor::Tensor(int num_images, int width, int height, int channels, bool 
   std::cout << "Constructing Tensor at " << std::hex << (void*)this << std::dec << "\n";
   #endif
 
+  // TODO: consolidate these
   if (alloc and pad) {
     _dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
     return; // make sure we only allocate once

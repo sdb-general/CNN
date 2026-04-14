@@ -59,8 +59,11 @@ inline void CopyToDev(dtype* dst, dtype* src, size_t size) {
   cudaMemcpy((void*)dst, (void*)src, size*sizeof(dtype), cudaMemcpyHostToDevice);
 }
 
-// Warning - the size must be number of floats!!!
-void CopyDeviceToDevice(float* dst, float* src, size_t size);
+// Warning - the size must be number of the template object!!!
+template <typename dtype>
+void CopyDeviceToDevice(dtype* dst, dtype* src, size_t size) {
+  cudaMemcpy( (void*)dst, (void*)src, size*sizeof(dtype), cudaMemcpyDeviceToDevice );
+}
 
 Tensor ReduceOverBatch(Tensor& input);
 

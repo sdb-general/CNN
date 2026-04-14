@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.18)
-project(Compression LANGUAGES CXX CUDA)
+project(CNN LANGUAGES CXX CUDA)
 
 # Set C++ standard to C++17
 set(CMAKE_CXX_STANDARD 17)
