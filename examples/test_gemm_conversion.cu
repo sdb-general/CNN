@@ -10,10 +10,6 @@ const int padding      = 0;
 const int in_channels  = 6;
 const int out_channels = 128;
 
-__global__ void CheckingKernel(Convolution2D c, Convolution2DGEMM c_gemm) {
-  int i=1; i++;
-}
-
 int main() {
   // Make a normal convolution
   Convolution2D conv(in_channels, out_channels, kernel_size, false, stride);
@@ -24,9 +20,7 @@ int main() {
 
   conv_gemm.ConvertFromConvolution2D(conv);
 
-  CheckingKernel<<<1,1>>>(conv, conv_gemm);
-
-  Tensor input(64, 76, 76, 6, true, false, 1);
+  Tensor input(64, tensor_size, tensor_size, in_channels, true, false, 1);
   input.RandomFill();
 
   // next, check the output of each sort of convolution on the same test tensor

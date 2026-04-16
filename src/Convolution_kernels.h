@@ -44,6 +44,9 @@ namespace Kernels {
   of the columns. Subsequent x block should handle the rest.
 
   But the, what size should the shared memory be??
+
+  TODO:
+    - this is superceded by the next version. Schedule for deletion
 */
 template<unsigned thread_tile, unsigned kernel_size, unsigned stride, int padding>
 __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const int in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size) {
@@ -127,14 +130,14 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
 
 // TODO: WIDER LOADS FROM SMEM!!!
 //
-template <unsigned kernel_size, unsigned stride, unsigned padding>
+template <unsigned kernel_size, unsigned stride, unsigned padding, int smem_size>
 __global__ void Im2Col2(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const int in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size, const unsigned num_outrows) {
   static_assert(kernel_size>1);
   static_assert(padding==0);
   static_assert(stride==1 or stride==2 or stride==4);
 
   // TODO: fix this so it takes template params
-  __shared__ float prefetch[28*76];
+  __shared__ float prefetch[smem_size];
 
   // ignore the input channels. handle those with the y block
   // move down some rows based on our x block number
