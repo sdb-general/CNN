@@ -20,7 +20,7 @@ int main() {
 
   conv_gemm.ConvertFromConvolution2D(conv);
 
-  Tensor input(64, tensor_size, tensor_size, in_channels, true, false, 1);
+  Tensor input(64, tensor_size, tensor_size, in_channels, true, true, 4);
   input.RandomFill();
 
   // next, check the output of each sort of convolution on the same test tensor

@@ -129,6 +129,8 @@ __global__ void Im2Col(float* __restrict__ tensor_data, float* __restrict__ im2c
 // configured with templates
 
 // TODO: WIDER LOADS FROM SMEM!!!
+// TODO: stride and padding can be passed in!! We don't need to template them!! The only reason we need kernel size is for the loop unrolling, and smem size
+// TODO: kick out static smem once it's been debugged!!!
 //
 template <unsigned kernel_size, unsigned stride, unsigned padding, int smem_size>
 __global__ void Im2Col2(float* __restrict__ tensor_data, float* __restrict__ im2col, const unsigned in_channels, const int in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width, const unsigned batch_size, const unsigned num_outrows) {
@@ -136,7 +138,7 @@ __global__ void Im2Col2(float* __restrict__ tensor_data, float* __restrict__ im2
   static_assert(padding==0);
   static_assert(stride==1 or stride==2 or stride==4);
 
-  // TODO: fix this so it takes template params
+
   __shared__ float prefetch[smem_size];
 
   // ignore the input channels. handle those with the y block

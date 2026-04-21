@@ -25,7 +25,7 @@ static void Im2ColWrapper(float* __restrict__ tensor_data, float* __restrict__ i
   const int in_rowsize, const unsigned in_imagesize, const unsigned out_rowsize, const unsigned out_image_width,
   const unsigned batch_size
 ) {
-  const int num_rows_in_smem   = smem_size / in_rowsize; // should be 40
+  const int num_rows_in_smem   = smem_size / in_rowsize;
   const int x_blocks           = Utils::ceiling_div(smem_size, num_rows_in_smem);
   const int out_rows_per_block = ( num_rows_in_smem - kernel_size ) / stride;
 
@@ -67,10 +67,9 @@ static int calculateSmemSize(int image_width) {
   if (image_width >= 40 and image_width < 46) return 2048;
   if (image_width >= 46 and image_width < 49) return 768;
   if (image_width >= 49 and image_width < 56) return 1536;
-  if (image_width >= 57 and image_width < 65) return 2048;
-  if (image_width >= 66 and image_width < 68) return 1536;
-  if (image_width >= 69 and image_width < 72) return 1024;
-  if (image_width >= 69 and image_width < 72) return 1024;
+  if (image_width >= 56 and image_width < 65) return 2048;
+  if (image_width >= 65 and image_width < 68) return 1536;
+  if (image_width >= 68 and image_width < 72) return 1024;
   if (image_width >= 72 and image_width < 79) return 2048;
 
   return -1;

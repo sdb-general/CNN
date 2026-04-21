@@ -5,19 +5,6 @@
 
 #include "Utils.h"
 
-/*
-  TODO the padding strategy is stupid. We want to get rid of all of it, apart from the padding at
-   the end of the image.
-*/
-
-// helper function to calculate the amount of extra padding that we need
-// to add to an image to make sure that each image lies on its own
-// cache line
-static int CalculateImagePadding(int padded_width, int height) {
-  if (padded_width*height % 32 == 0) return 0;
-  else return 32-(padded_width*height % 32);
-}
-
 class Tensor {
 public:
   // number of images
@@ -28,7 +15,7 @@ public:
   int _batch_size = -1;
   bool _pad;
   const int _width_padding;
-  const int _image_padding;
+  const int _image_padding = 0;
   const int _pad_size;
 
   bool _fast_matvec;
@@ -88,8 +75,7 @@ public:
 
 inline Tensor::Tensor(int num_images, int width, int height, int channels, bool alloc, bool pad, int pad_size)
   : _num_images(num_images), _width(width), _height(height), _channels(channels), _pad(pad),
-    _width_padding(PadToBoundary(width, pad_size)), _image_padding( CalculateImagePadding(_width_padding, _height) ),
-    _pad_size(pad_size)
+    _width_padding(PadToBoundary(width, pad_size)), _pad_size(pad_size)
 {
   assert(_num_images>=1 and _width>=1 and _height>=1 and _channels>=1);
   #ifdef Debug
