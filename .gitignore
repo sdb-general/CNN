@@ -1,0 +1,5 @@
+build/
+release/
+data/
+cifar-10-binary/
+.claude
