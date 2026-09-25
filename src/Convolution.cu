@@ -4,15 +4,6 @@
 
 #include "Convolution_kernels.h"
 
-/*
-  TODO: insert some usage of void * __builtin_assume_aligned (const void *exp, size_t align)
-    where the align argument is in bytes.
-
-    https://eunomia.dev/others/cuda-tutorial/12-advanced-gpu-customizations/
-
-    read some of these later. we could switch to half precision later...
-*/
-
 namespace Kernels {
 
 /*
@@ -226,13 +217,6 @@ Convolution2DBackprop( Tensor loss, Tensor passback, ::Convolution2D conv ) {
   }
 }
 
-// Can probably delete this eventually
-__global__ void ConvertConvolutionToMatrix(float* __restrict__ dev_data, float* __restrict__ matrix,
-  int in_channels, int kernel_size, int row_size) {
-  for (int i= threadIdx.x; i<kernel_size*kernel_size*in_channels; i+= blockDim.x )
-    (matrix + blockIdx.x*row_size)[i] = (dev_data + blockIdx.x*kernel_size*kernel_size*in_channels)[i];
-}
-
 } // namespace Kernels
 
 
@@ -324,120 +308,3 @@ Tensor Convolution2D::Backward(Tensor& input, Tensor& output_deriv, Tensor& grad
 
   return passback;
 }
-
-/*
-Might be best to make a tensor object!!!
-
-We are kicking this out
-*/
-
-#ifdef UNDEFINED_CONDITION // DISABLE THESE METHODS FOR NOW!!!
-
-void Convolution2D::CreateIm2ColConvMatrix(Tensor& input) {
-  assert(input._channels == _in_channels);
-
-  // allocate if we need. the size won't change, but the values might (i.e. once
-  // we have updated the weights after a round of training)
-  if (_im2col_matrix) {
-    cudaFree(_im2col_matrix);
-  }
-  // We would like to use the totalSize() helper function here. But I've made a committment
-  // to having the rows be a multiple of the cache line for some reason
-
-  // This is the common dimension, K. Only needs to be padded to 8
-  int row_size_A = PadToBoundary(_size*_size*_in_channels, 8);
-  int col_size_A = PadToBoundary(_out_channels, 128);
-  int output_image_width = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
-  int row_size_matrix  = PadToBoundary(output_image_width*output_image_width, 4);
-
-  // Store these sizes for later
-  _M = col_size_A; _K = row_size_A; _N = row_size_matrix;
-
-  _im2col_matrix = Utils::GetDeviceArray<float>( row_size_A*col_size_A );
-  // we can't just copy the bytes over, since the rows must be padded too
-
-  // now we need to launch the kernel to flatten each of the channels
-  // and turn them into rows of a matrix. This won't be particularly fast
-  // right now
-  dim3 blocks(_out_channels, 1, 1);
-  dim3 threads(32,1,1);
-  Kernels::ConvertConvolutionToMatrix<<<blocks, threads>>>(_dev_data, _im2col_matrix, _in_channels, _size, row_size_A);
-  cudaDeviceSynchronize();
-}
-
-void Convolution2D::CreateIm2ColTensorMatrix(Tensor& input) {
-  assert(input._channels == _in_channels);
-
-  // This is the common dimension, K. Only needs to be padded to 8
-  int row_size_A = PadToBoundary(_size*_size*_in_channels, 8);
-  int col_size_A = PadToBoundary(_out_channels, 128);
-
-  // how wide do we want our rows?
-  int output_image_width = 1 + ( input._width  + 2*_padding - ( _size-1 ) - 1 ) / _stride;
-  // this is the actual width of the column in our fancy matrix...
-  // We want it to be (out_image_width*out_image_height), padded to 32 float boundary
-
-  // used to be 64, but we need the images to be 4-padded, instead of 2-padded. So we can ask
-  // for weaker condition of 32 instead
-  assert(input._num_images % 32 == 0);
-  int row_size_matrix  = PadToBoundary(output_image_width*output_image_width, 4);
-  int col_size_matrix  = row_size_A; // this is the common dimension, which we don't need to pad!!!
-
-  // Store these sizes for later
-  _M = col_size_A; _K = row_size_A; _N = row_size_matrix;
-
-  // hand over to the tensor itself to set its pointer
-  input.AllocIm2ColMatrix(row_size_matrix*col_size_matrix*input._num_images);
-
-  // we loop over the channels
-  constexpr int tile_size = 32;
-  // how many tiles to cover the output matrix?
-  const int num_tiles = (output_image_width%32==0) ? output_image_width/32 : 1+output_image_width/32;
-  dim3 im2col_threads(tile_size,tile_size,1);
-  dim3 im2col_blocks(num_tiles,num_tiles,input._num_images);
-
-  // TODO: blockidx.z for the subsequent images or something...
-  if (_size==5 and _stride==1) {
-    switch (_padding) {
-      case 0:
-        Kernels::Im2Col<tile_size,5,1,0> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-        ); break;
-      case 1:
-        Kernels::Im2Col<tile_size,5,1,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-        ); break;
-      case 2:
-        Kernels::Im2Col<tile_size,5,1,2> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-        ); break;
-      default:
-        std::cerr << "Haven't got padding " << _padding << " working yet\n"; std::abort();
-    }
-    cudaDeviceSynchronize();
-  }
-  else if (_size==5 and _stride==2) {
-    switch (_padding) {
-      case 0:
-        Kernels::Im2Col<tile_size,5,2,0> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-        ); break;
-      case 1:
-        Kernels::Im2Col<tile_size,5,2,1> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-        ); break;
-      case 2:
-        Kernels::Im2Col<tile_size,5,2,2> <<< im2col_blocks, im2col_threads >>>( input._dev_data, input._im2col, input._channels,
-          input._width_padding, input.imageSize(), row_size_matrix, output_image_width, input._num_images
-        ); break;
-      default:
-        std::cerr << "Haven't got padding " << _padding << " working yet\n"; std::abort();
-    }
-    cudaDeviceSynchronize();
-  }
-  else {
-    std::cerr << "Haven't figured out the nice way to do these template params....\n";
-    std::abort();
-  }
-}
-#endif
