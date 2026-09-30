@@ -2,8 +2,6 @@
 #include "Tensor.h"
 #include <iostream>
 
-#include "Convolution_kernels.h"
-
 namespace Kernels {
 
 /*

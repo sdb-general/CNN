@@ -38,10 +38,6 @@ namespace Utils {
 // fills a given array with randoms between -1 and 1
 void RandomFill(float* device_array, int size, int seed=0);
 
-inline int ceiling_div(int a, int b) {
-  return 1 + ( (a-1)/b );
-}
-
 void GetRemainingMemory();
 
 // wrapper for cudamalloc. callee owns the pointer (and must destroy it!)

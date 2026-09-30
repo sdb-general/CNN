@@ -15,9 +15,6 @@ The main difference with this one is the data layout. It should look something l
 | all pixels of image 0, channel 1 | all pixels of image 1 channel 1 | all pixels of image 2 channel 1 | ...
 | all pixels of image 0, channel 2 | all pixels of image 1 channel 2 | all pixels of image 2 channel 2 | ...
 
-As such, we will need to write another im2col kernel. Not much will be different,
-aside from the offset for the next channel will be slightly different
-
 Some things we learned from before:
   - Each image must be 4-padded, so that we can use float4 loads if necessary.
   - Since the number of columns must be 128-padded, that means the number of images must be divisible by 32

@@ -17,15 +17,9 @@ public:
   const int _width_padding;
   const int _image_padding = 0;
   const int _pad_size;
-
-  bool _fast_matvec;
   
-  // Bool to indicate that we are in strange format. See note (1) above
-  bool _post_gemm;
-
   float* _host_data = nullptr;
   float* _dev_data = nullptr;
-  float* _im2col = nullptr;
 
   Tensor() = delete;
   Tensor(const Tensor& other) = default;
@@ -46,8 +40,6 @@ public:
   void Unpad();
   void Zero();
   void RandomFill();
-  void AllocIm2ColMatrix(size_t);
-  void ConvertFromIm2Col();
 
   void Print() const;
 
@@ -118,10 +110,6 @@ inline void Tensor::Clear() {
     delete[] _host_data;
     _host_data = nullptr;
   }
-  if(_im2col) {
-    cudaFree(_im2col);
-    _im2col = nullptr;
-  }
 }
 
 
@@ -180,13 +168,3 @@ inline void Tensor::Resize(int width, int height, int channels) {
   _height   = height;
   _channels = channels;
 }
-
-inline void Tensor::AllocIm2ColMatrix(size_t size) {
-  if (_im2col) {
-    // just deallocate if there's something there already
-    cudaFree(_im2col);
-  }
-  size_t normal_size = totalSizePadded();
-  _im2col = Utils::GetDeviceArray<float>(size);
-}
-

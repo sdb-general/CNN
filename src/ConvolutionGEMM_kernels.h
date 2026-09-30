@@ -2,6 +2,9 @@
 
 namespace Kernels{
 
+/*
+  This is just for converting the weight matrix. Might not always be necessary
+*/
 __global__ void ConvertConvolutionToGEMM( float* __restrict__ dst, float* __restrict__ src,
   int size, int in_channels,
   int output_row_size

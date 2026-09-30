@@ -13,7 +13,6 @@ struct Convolution2D {
   const int _padding = 0;
   float* _dev_data = nullptr;
   float* _host_data = nullptr;
-  float* _im2col_matrix = nullptr;
   bool   _with_relu;
   bool _owns_data;
 
@@ -40,12 +39,6 @@ struct Convolution2D {
   void CopyToHost();
   void RandomFill();
   void Clear();
-
-  // Create Im2Col for later use in GEMM. Note this doesn't really do anything special,
-  // as the layout is identical. We use it anyway, since it makes sure that each of
-  // the filters gets its own cache line, or at least its own sector...
-  void CreateIm2ColConvMatrix(Tensor& input);
-  void CreateIm2ColTensorMatrix(Tensor& input);
 
   Tensor Backward(Tensor& input, Tensor& output_deriv, Tensor& gradient);
 
@@ -76,10 +69,6 @@ inline void Convolution2D::Clear() {
   if(_host_data) {
     delete[] _host_data;
     _host_data = nullptr;
-  }
-  if(_im2col_matrix) {
-    cudaFree(_im2col_matrix);
-    _im2col_matrix = nullptr;
   }
 }
 

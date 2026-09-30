@@ -25,21 +25,6 @@ __global__ void RandomFillWithPadding(float* dev_data, int width, int padded_wid
   }
 }
 
-namespace Kernels{
-// I don't need this one to be fast, since it's for performance
-__global__ void ConvertFromIm2Col(Tensor tensor, float* new_dev_data, int image_size, int matrix_row_size) {
-  // We're doing all float2 loads here
-  // TODO: Make sure that we can manage float4 loads. Notably the padding to even boundaries alone is not enough
-  // move blockIdx.x cols across to skip images. Move blockIdx.y cols down to skip channels
-  float4* src = reinterpret_cast<float4*>( tensor._dev_data + blockIdx.x*image_size + blockIdx.y*matrix_row_size );
-  float4* dst = reinterpret_cast<float4*>( new_dev_data + blockIdx.x*tensor._channels*tensor.imageSize() + blockIdx.y*tensor.imageSize() );
-  for (int i=threadIdx.x; i<image_size/4; i+=blockDim.x) {
-    dst[i] = src[i];
-  }
-}
-
-} // namespace Kernels
-
 bool Tensor::operator==(const Tensor& other) {
   if (_width!=other._width or _height!=other._height) {
     std::cerr << "wrong width or height\n";
@@ -179,41 +164,4 @@ void Tensor::Unpad() {
   Clear();
   _dev_data = new_dev_data;
 
-}
-
-/*
-This kernel is supposed to convert a massive array that has just come out of
-GEMM. I.e. this shouldn't be the usual (all pixels of im0ch0, im0ch1, ..., im1ch0, ..., )
-but rather (im0ch0, im1ch0, ...
-            im0ch1, im1ch1, ... )
-since this is how it comes out of the gemm.
-
-This method expects that we have written into the _dev_data array and will hence need to
-assign a new one, and free the old one...
-
-TODO: the name is a misnomer. We are actually converted from CNHW to NCHW format. Maybe should
-  WH instead, but point is still there
-*/
-void Tensor::ConvertFromIm2Col() {
-  assert(_num_images % 64 == 0);
-  assert(_pad); // we need the extra padding to make sure that the float4 pointers are aligned
-  float* new_dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
-
-  // for now, assume that the image size is height*width padded to 4-boundary. We will
-  // store this in member variable later
-  int image_size      = PadToBoundary(_width*_height, 4);
-  int matrix_row_size = image_size * _num_images;
-
-  // launch the kernel
-  dim3 blocks(_num_images, _channels, 1);
-
-  // TODO next time make this the smallest number of warps we need to
-  // get things sorted
-  int min_warps = ((image_size / 4) % 32 == 0) ? (image_size/4) / 32 : (image_size/4) / 32 + 1;
-  min_warps = std::min(min_warps, 32);
-  dim3 threads(min_warps*32,1,1);
-  Kernels::ConvertFromIm2Col<<<blocks, threads>>>(*this, new_dev_data, image_size, matrix_row_size);
-  cudaDeviceSynchronize();
-
-  cudaFree(_dev_data); _dev_data = new_dev_data;
 }
