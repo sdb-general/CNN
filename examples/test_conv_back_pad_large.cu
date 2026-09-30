@@ -31,6 +31,7 @@ int main () {
 
   // calculate loss
   Tensor loss_tensor1 = MSELossDeriv(out4, y);
+  std::cerr << "\n\tWarning: this doesn't work. And the compute sanitizer complains even though it\n\tuses 32*16 blocks and 32*32 threads, with 20 regs per thread\n\n";
   Tensor loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1, argmax3);
   ReLULoss(out3, loss_tensor2);
   Tensor loss_tensor3 = k2.Backward(out2, loss_tensor2, k2_grad);

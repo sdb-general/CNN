@@ -74,6 +74,7 @@ Tensor MSELossDeriv(const Tensor& output, const Tensor& truth) {
   dim3 blocks( 1 + truth.totalSize() / 1024,1,1);
   dim3 threads(1024,1,1);
   Kernels::MSELossDeriv<<<blocks, threads>>>(loss, output, truth, output.totalSize());
+  cudaDeviceSynchronize();
 
   return loss;
 }
