@@ -11,6 +11,7 @@ set(TARGET_NAMES
   test_alternate_conv
   test_cache_line_padding
   test_matmul
+  test_gemm
 )
 
 # Loop over each target name in the list

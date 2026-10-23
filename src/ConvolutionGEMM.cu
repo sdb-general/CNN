@@ -51,7 +51,7 @@ void Convolution2DGEMM::ConvertFromConvolution2D(Convolution2D& conv) {
 // the tensorgemm struct and give it some basic stuff
 TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
   assert((_N * input._num_images) % 128 == 0);
-  assert(_stride == 0);
+  assert(_stride == 1);
   assert(_padding == 0);
 
   // allocate the output tensor
@@ -61,6 +61,22 @@ TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
   // each Y block consumes 128 rows from the fully constructed A matrix
   dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
   dim3 threads(32,8,1);
+
+  Kernels::Convolution2DGEMM<<<blocks, threads>>>(
+    _dev_data,              // A - the weight matrix, M x K
+    input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
+    output._dev_data,       // C
+    _size,                  // filter_size
+    _in_channels,
+    _M,
+    _K,
+    _output_tensor_width,   // output_image_size      - output WIDTH
+    _N,                     // output_image_size_flat - pad(width^2, 4)
+    input._width_padding,   // input_image_size       - input ROW STRIDE
+    input.imageSize(),      // input_image_size_flat  - channel stride
+    input._num_images       // batch_size
+  );
+  cudaDeviceSynchronize();
 
   return output;
 }
