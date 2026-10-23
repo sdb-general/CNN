@@ -14,4 +14,152 @@ __global__ void ConvertConvolutionToGEMM( float* __restrict__ dst, float* __rest
   }
 }
 
+// This name is a slight misnomer, since this is the kernel that should take in
+// a normal tensor and spit out TensorGEMM.
+__global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B, float* __restrict__ C,
+  int filter_size, int in_channels,
+  int M, // out_channels
+  int K, // this is just in_channels * filter_size * filter_size but we need it padded
+  int output_image_size,
+  int output_image_size_flat, // this is supposed to be pad(output_image_size*output_image_size,4)
+  int input_image_size,
+  int input_image_size_flat,
+  int batch_size
+) {
+  // first thing will be staging into SMEM
+  const unsigned BM = 128;
+  const unsigned BN = 128;
+  const unsigned BK = 8;
+  const unsigned TM = 8;
+  const unsigned TN = 8;
+
+  const unsigned padding = 0;
+  const unsigned stride = 1;
+
+  // allocate space for the current blocktile in smem
+  __shared__ __align__(16) float As[BM * BK];
+  __shared__ __align__(16) float Bs[BK * BN];
+
+  // thread local results in registes
+  float threadResults[8*8] = {0};
+  float regA[8] = {0};
+  float regB[8] = {0};
+
+  // we need two threads to per row to each load a float 4 from the A matrix
+  // we assume launch bounds of 32,8,1
+  // we move down 128 rows for each y block
+  // we move down 16 rows per warp
+  // finally,we have 2 threads per row
+  const unsigned A_row = threadIdx.y * 16 + threadIdx.x / 2; // + blockIdx.y * 128
+  const unsigned A_col = threadIdx.x & 1; // this needs to be modified when we move across K blocks
+
+  const unsigned B_row = threadIdx.y;
+  const unsigned B_col = 4 * threadIdx.x; // + blockIdx.x * 128
+
+  // each thread is responsible for writing 8*8 tiles back to the output
+  // and we aim to write a 128*128 tile using this block, which we turn
+  // into 16*16 blocks of these 8*8 tiles. So first, we need to decide
+  // what our output_tile_row and output_tile_col are. Let's flatten
+  // the block-global threadId and turn it into 16*16
+  // promote into block global threadId by taking threadIdx.y * blockDim.x + threadIdx.x
+  const unsigned output_col_group = (threadIdx.y * blockDim.x + threadIdx.x) % 16;
+  const unsigned output_row_group = (threadIdx.y * blockDim.x + threadIdx.x) / 16;
+
+  // outer loop over K
+  for (unsigned k_idx = 0; k_idx < K; k_idx += 8) {
+    // load A. this is more straightforward
+    // move down A_row number of rows. We move across 8 per k index, and finally A_col is 0 or 1.
+    float4* tmp = reinterpret_cast<float4*>(A + K*(A_row + blockIdx.y * 128 ) + k_idx + 4*A_col);
+    // now write into As. our smem rows are 128 wide
+    As[ A_row + 128*(A_col*4 + 0) ] = tmp->x;
+    As[ A_row + 128*(A_col*4 + 1) ] = tmp->y;
+    As[ A_row + 128*(A_col*4 + 2) ] = tmp->z;
+    As[ A_row + 128*(A_col*4 + 3) ] = tmp->w;
+   
+    // next do B
+    const unsigned global_b_col = B_col + blockIdx.x * 128; // this is the output pixel (within flattened 2d image)
+
+    // which image do we care about?
+    const unsigned image_idx = global_b_col / ( output_image_size_flat );
+    float4 tmp_b;
+
+    for (int i=0; i<4; i++) {
+      // modulo output_image_size * output_image_size. this makes an idx
+      // within the flattened 2d image
+      unsigned pixel_idx = (global_b_col + i) % ( output_image_size_flat );
+
+      // now we need an x and a y coord
+      unsigned pixel_x = pixel_idx % output_image_size;
+      unsigned pixel_y = pixel_idx / output_image_size;
+
+      // so, we have the x,y coords of the output pixel we care about
+      // next, we need to manipulate our current row down the K dimension
+      // to figure out which part of the convolution we are interested in
+      const unsigned global_b_row = threadIdx.y + k_idx;
+      const bool row_ok = global_b_row < filter_size * filter_size * in_channels;
+
+      // which input channel do we care about?
+      const unsigned in_channel = global_b_row / (filter_size * filter_size);
+
+      // x,y coords of filter
+      const unsigned filter_idx = global_b_row % (filter_size * filter_size);
+      const unsigned filter_x = filter_idx % filter_size;
+      const unsigned filter_y = filter_idx / filter_size;
+      const unsigned out_pixels = output_image_size * output_image_size;
+
+      // so, now we have the output pixel we care about, and which part of the
+      // convolution we need. with padding fixed to 0, and stride fixed to 1,
+      // it's simple to work out where we need to look
+      // we will need to subtract padding from these later, so they
+      // can't be unsigned
+      const int in_x = pixel_x + filter_x;
+      const int in_y = pixel_y + filter_y;
+
+      // write into tmp_b
+      reinterpret_cast<float*>(&tmp_b)[i] =
+        ( row_ok && pixel_idx < out_pixels ) ?
+        B[image_idx * input_image_size_flat * in_channels +
+          in_channel * input_image_size_flat +
+          in_y * input_image_size + in_x
+        ]
+        : 0.0f;
+    }
+    // write into Bs
+    *reinterpret_cast<float4*>(Bs + 128 * B_row + B_col) = tmp_b;
+    __syncthreads();
+
+    for (unsigned outer_idx=0; outer_idx<8; outer_idx++) {
+      for (unsigned idx=0; idx<8; idx++) {
+        regA[idx] = As[ 8*output_row_group + 128 * outer_idx + idx ];
+        regB[idx] = Bs[ 8*output_col_group + 128 * outer_idx + idx ];
+      }
+
+      for (unsigned idy=0; idy<8; idy++) {
+        for (unsigned idx=0; idx<8; idx++) {
+          threadResults[ 8*idy + idx ] += regA[idy] * regB[idx];
+        }
+      }
+
+    }
+    __syncthreads();
+  }
+  // write back to C
+  const unsigned ld_c = output_image_size_flat * batch_size;
+
+  float* C_thread = C
+    + ( blockIdx.y * 128 + output_row_group * 8 ) * ld_c
+    +   blockIdx.x * 128 + output_col_group * 8;
+
+  for (unsigned idy = 0; idy < 8; idy++) {
+    for (unsigned idx = 0; idx < 8; idx += 4) {
+      *reinterpret_cast<float4*>( C_thread + idy * ld_c + idx ) = make_float4(
+        threadResults[ 8*idy + idx + 0 ],
+        threadResults[ 8*idy + idx + 1 ],
+        threadResults[ 8*idy + idx + 2 ],
+        threadResults[ 8*idy + idx + 3 ]
+      );
+    }
+  }
+}
+
 } // namespace Kernels

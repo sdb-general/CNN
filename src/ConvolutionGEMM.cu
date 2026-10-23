@@ -51,11 +51,16 @@ void Convolution2DGEMM::ConvertFromConvolution2D(Convolution2D& conv) {
 // the tensorgemm struct and give it some basic stuff
 TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
   assert((_N * input._num_images) % 128 == 0);
-  std::abort(); // not ready yet!!
+  assert(_stride == 0);
+  assert(_padding == 0);
 
   // allocate the output tensor
   TensorGEMM output( input._num_images, _output_tensor_width, _out_channels );
 
+  // each X block consumes 128 cols from the fully constructed B matrix
+  // each Y block consumes 128 rows from the fully constructed A matrix
+  dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
+  dim3 threads(32,8,1);
 
   return output;
 }

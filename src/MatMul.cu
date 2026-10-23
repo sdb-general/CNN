@@ -45,13 +45,8 @@ Kernels::siboehm::MatMul( unsigned M, unsigned K, unsigned N, float* __restrict_
 
   // calculates the number of rows of As that are being loaded in a single step
   // by a single block
-  const unsigned rowStrideA = (numThreadsBlocktile * 4) / BK;
   const unsigned innerRowB = threadIdx.x / (BN / 4);
   const unsigned innerColB = threadIdx.x % (BN / 4);
-  // for both As and Bs we want each load to span the full column-width, for
-  // better GMEM coalescing (as opposed to spanning full row-width and iterating
-  // across columns)
-  const unsigned rowStrideB = numThreadsBlocktile / (BN / 4);
 
   // allocate thread-local cache for results in registerfile
   float threadResults[TM * TN] = {0.0};
