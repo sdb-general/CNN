@@ -68,8 +68,8 @@ TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
     output._dev_data,       // C
     _size,                  // filter_size
     _in_channels,
-    _M,
-    _K,
+    _M,                     // out_channels
+    _K,                     // common dimension - filter_size^2 * in_channels
     _output_tensor_width,   // output_image_size      - output WIDTH
     _N,                     // output_image_size_flat - pad(width^2, 4)
     input._width_padding,   // input_image_size       - input ROW STRIDE

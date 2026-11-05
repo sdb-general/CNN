@@ -146,6 +146,12 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
   // write back to C
   const unsigned ld_c = output_image_size_flat * batch_size;
 
+  // Reminder - each block writes 128*128 back to C. So we need
+  // to move down blockIdx.y * 128 rows, and move along 
+  // blockIdx.x cols. output_row_group pertains to this thread's
+  // position within the block, i.e. each thread is writing
+  // an 8*8 tile back to C, and we need to move across/down
+  // accordingly.
   float* C_thread = C
     + ( blockIdx.y * 128 + output_row_group * 8 ) * ld_c
     +   blockIdx.x * 128 + output_col_group * 8;

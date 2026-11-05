@@ -2,6 +2,7 @@
 #include "ConvolutionGEMM.h"
 #include "Tensor.h"
 #include "TensorGEMM.h"
+#include "Pool.h"
 
 #include <cassert>
 #include <iostream>
@@ -33,12 +34,16 @@ int main() {
   Tensor input(batch_size, tensor_size, tensor_size, in_channels, true, true, 4);
   input.RandomFill();
 
-  TensorGEMM output_gemm   = conv_gemm(input);
+  TensorGEMM output_gemm    = conv_gemm(input);
   Tensor     output_regular = conv(input);
 
-  Tensor output_converted = output_gemm.ToTensor();
+  TensorGEMM pooled_gemm(batch_size, 1 + (output_gemm._width - 3) / 2, out_channels);
+  MaxPool2D(output_gemm, pooled_gemm);
+  Tensor pooled_regular = MaxPool2D(output_regular);
 
-  const bool match = (output_converted == output_regular);
+  Tensor output_converted = pooled_gemm.ToTensor();
+
+  const bool match = (output_converted == pooled_regular);
   std::cout << (match ? "PASS" : "FAIL") << "\n";
   assert(match);
 
@@ -48,6 +53,8 @@ int main() {
   output_gemm.Clear();
   output_converted.Clear();
   output_regular.Clear();
+  pooled_gemm.Clear();
+  pooled_regular.Clear();
 
   return match ? 0 : 1;
 }
