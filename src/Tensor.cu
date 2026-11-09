@@ -40,7 +40,7 @@ bool Tensor::operator==(const Tensor& other) {
     return false;
   }
 
-  return Utils::Compare( _dev_data, other._dev_data, totalSize() );
+  return Utils::Compare( _dev_data, other._dev_data, _pad ? totalSizePadded() : totalSize() );
 }
 
 

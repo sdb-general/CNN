@@ -3,6 +3,7 @@
 
 // forward declaration
 struct Tensor;
+struct TensorGEMM;
 
 struct Linear2D{
   const int _in_size;  // cols
@@ -25,6 +26,7 @@ struct Linear2D{
 
   Tensor  operator()( const Tensor& );
   Tensor& operator()( const Tensor&, Tensor& );
+  Tensor  operator()( TensorGEMM& );
   Tensor FastMatVec( const Tensor& );
   Tensor& FastMatVec( const Tensor&, Tensor& );
   void CopyToDevice(float* data);

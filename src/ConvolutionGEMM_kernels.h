@@ -40,7 +40,7 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
   __shared__ __align__(16) float As[BM * BK];
   __shared__ __align__(16) float Bs[BK * BN];
 
-  // thread local results in registes
+  // thread local results in registers
   float threadResults[8*8] = {0};
   float regA[8] = {0};
   float regB[8] = {0};

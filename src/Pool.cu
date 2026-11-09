@@ -4,6 +4,8 @@
 
 namespace Kernels {
 
+// This one does not work for overlapping windows, since the losses
+// get overwritten incorrectly
 __global__ void
 MaxPool2D(Tensor input, Tensor output) {
   // x block for each image
@@ -29,6 +31,8 @@ MaxPool2D(Tensor input, Tensor output) {
   }
 }
 
+// This one does not work for overlapping windows, since the losses
+// get overwritten incorrectly
 // overload, cache the argmaxes. Only should be used for training
 __global__ void
 MaxPool2D(Tensor input, Tensor output, Tensor argmaxes) {
@@ -70,6 +74,8 @@ MaxPool2D(Tensor input, Tensor output, Tensor argmaxes) {
   }
 }
 
+// This one does not work for overlapping windows, since the losses
+// get overwritten incorrectly
 __global__ void
 MaxPool2DLoss(Tensor original_input, Tensor output_losses, Tensor pass_back, Tensor argmaxes) {
   // x block for each image
