@@ -7,53 +7,10 @@
 
 namespace Kernels{
 
-// we have one matrix, but a lot of images. So each x block and y block should load the same "square"
-// in the matrix
-
-// i'm hardcoding 32 and 1024 in here for now
-__global__ void MatVec(const float* __restrict__ M, const float* __restrict__ v, float* __restrict__ y, int rows, int cols) {
-  // bid handles the up-down tile
-  int bid_x = blockIdx.x; int tid_x = threadIdx.x;
-  // y block handles the image offset
-  int bid_y = blockIdx.y; int tid_y = threadIdx.y;
-
-  // two arrays for the shared stuff. We can see if it's faster without
-  // __shared__ float v_shared[32];
-  __shared__ float y_shared[1024];
-  y_shared[tid_y * 32 + tid_x] = 0.0f;
-  __syncthreads();
-
-  for (int tile=0; tile<cols/32; tile++) {
-    /*
-    Rationale. We have tiles of width 32. Each y-block handles a tile
-      32 rows below, hence the bid_y offset. Within each block, the subsequent
-      y threads handle subsequent rows. And finally, we need to move to the
-      right by 32 elements each tile
-    */
-    const float* M_start = M + bid_x*cols*32 + tid_y*cols + tile*32;
-    const float* v_start = v + bid_y*cols + tile*32;
-
-    y_shared[ tid_y*32+tid_x ] += M_start[tid_x] * v_start[tid_x];
-  }
-
-  __syncthreads();
-  // now perform reduction on each row of the y_shared
-  for (unsigned int s=16; s>0; s>>=1) {
-    if (tid_x<s) y_shared[tid_y*32+tid_x] += y_shared[tid_y*32+tid_x + s];
-    __syncthreads();
-  }
-
-  // we have accumulated into the left-most part of the shared memory bank, so
-  // these 32 accesses are serialised. Fix that one later
-
-  if (tid_y==0) {
-    y[ blockIdx.y*rows + blockIdx.x*32 + tid_x ] = y_shared[ tid_x*32 ];
-  }
-
-}
-
 // Need some assertions as the call site to make sure that everything is divisble correctly
-__global__ void Linear(
+// TODO: a lot of SMs are idle in this configuration. We could do some crazy stuff to
+//   split up the K dimension among z-blocks, but I don't wanna do that.
+__global__ void LinearGEMM(
   float* __restrict__ A,
   float* __restrict__ B,
   float* __restrict__ C,
@@ -176,26 +133,6 @@ __global__ void Linear(
 
 }
 
-Tensor& Linear2D::FastMatVec( const Tensor& input, Tensor& output  ) {
-
-  dim3 blocks(_out_size/32, input._num_images, 1);
-  dim3 threads(32,32,1);
-  Kernels::MatVec<<<blocks, threads>>>(_dev_data, input._dev_data, output._dev_data, _out_size, _in_size);
-  cudaDeviceSynchronize();
-
-  return output;
-}
-
-Tensor Linear2D::FastMatVec( const Tensor& input ) {
-  assert(!input._pad);
-  Tensor output(input._num_images, _out_size, 1, 1, true, input._pad);
-
-  // call the other overload
-  this->FastMatVec( input, output );
-
-  return output;
-}
-
 Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
   assert(!input._pad and !output._pad);
 
@@ -205,24 +142,23 @@ Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
 
   float alpha(1.0), beta(0.0);
 
-  // loop over each image, doing a matvec on each
-  for (int im=0; im<input._num_images; im++) {
-    float* input_image  = input._dev_data + im*input._width*input._height*input._channels;
-    float* output_image = output._dev_data + im*output._width*output._height*output._channels;
-    
-    cublasSgemv(
-      handle,
-      CUBLAS_OP_T,
-      _in_size,
-      _out_size,
-      &alpha,
-      _dev_data, _in_size,
-      input_image, 1,
-      &beta,
-      output_image, 1
-    );
+  // images are contiguous, so in column-major terms the batch is an in_size x N matrix
+  // (one image per column) and the per-image matvecs collapse into one GEMM: Y = W^T X
+  const int input_stride  = input._width*input._height*input._channels;
+  const int output_stride = output._width*output._height*output._channels;
 
-  }
+  cublasSgemm(
+    handle,
+    CUBLAS_OP_T, CUBLAS_OP_N,
+    _out_size,            // m: rows of Y
+    input._num_images,    // n: one column per image
+    _in_size,             // k
+    &alpha,
+    _dev_data,        _in_size,       // W, seen as in x out col-major, transposed
+    input._dev_data,  input_stride,   // X: in x N
+    &beta,
+    output._dev_data, output_stride   // Y: out x N
+  );
 
   cublasDestroy(handle);
   return output;
@@ -260,78 +196,78 @@ Tensor Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tenso
 
   // NOTE BETA = 1.0 EFFECTIVELY DOES REDUCTION IN-PLACE!
 
-  // loop over each image, calculate derivative for each
-  for (int im=0; im<input._num_images; im++) {
-    //                                      we have getters for all of this stuff now!!
-    float* input_ptr    = input._dev_data + im*input._width*input._height*input._channels;
-    float* deriv_ptr    = output_deriv._dev_data + im*output_deriv._width*output_deriv._height*output_deriv._channels;
-    float* gradient_ptr = gradient._dev_data; //+ im*gradient._width*gradient._height*gradient._channels;
-    
-    cublasSgemm(
-      handle,
-      CUBLAS_OP_N, CUBLAS_OP_N,
-      _in_size,
-      _out_size,
-      1,
-      &alpha,
-      input_ptr, _in_size,
-      deriv_ptr, 1,
-      &beta,
-      gradient_ptr, _in_size
-    );
-
-  }
+  // weight gradient: sum over images of x_i d_i^T  ==  X D^T  (beta=1 still accumulates)
+  cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+    _in_size, _out_size, input._num_images,
+    &alpha,
+    input._dev_data,        _in_size,
+    output_deriv._dev_data, _out_size,
+    &beta,
+    gradient._dev_data,     _in_size);
 
   Tensor backward(input._num_images, _in_size, 1, 1, true, input._pad);
 
   beta = 0.0;
 
   // next, we need to propagate the gradients backwards
-  for (int im=0; im<input._num_images; im++) {
-    //                                      we have getters for all of this stuff now!!
-    float* deriv_ptr    = output_deriv._dev_data + im*output_deriv._width*output_deriv._height*output_deriv._channels;
-    float* backward_ptr = backward._dev_data + im*backward._width*backward._height*backward._channels;
-
-    cublasSgemm(
-      handle,
-      CUBLAS_OP_N, CUBLAS_OP_N,
-      _in_size,
-      1,
-      _out_size,
-      &alpha,
-      _dev_data, _in_size,
-      deriv_ptr, _out_size,
-      &beta,
-      backward_ptr, _in_size
-    );
-  }
+  cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
+    _in_size, input._num_images, _out_size,
+    &alpha,
+    _dev_data,              _in_size,
+    output_deriv._dev_data, _out_size,
+    &beta,
+    backward._dev_data,     _in_size);
 
   cublasDestroy(handle);
-
-  // now subtract the gradient from the underlying array
-  // auto subtraction = [=] __device__ (int idx){ _dev_data[idx] -= gradient._dev_data[idx]; };
-  // Utils::LambdaKernel1DWrapper(subtraction, totalSize());
 
   return backward;
 }
 
-// Batched forward pass straight from a TensorGEMM (e.g. the output of Convolution2DGEMM).
-// Output is a regular unpadded Tensor, one image per row.
-Tensor Linear2D::operator()(TensorGEMM& input) {
+// Batched forward pass on TensorGEMMs. Output is a 1-channel TensorGEMM: one image per row,
+// image n's features contiguous at n * output.imageSize().
+//   - 1-channel input (e.g. the output of another Linear2D): already a plain N x K row-major
+//     matrix, so hand it to cuBLAS
+//   - multi-channel input (e.g. the output of Convolution2DGEMM): gather it with our kernel
+TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
+  assert(output._num_images == input._num_images);
+  assert(output._channels == 1);
+  assert(output.imageSize() == PadToBoundary(_out_size, 4));   // kernel's ld_c, and cuBLAS's ldc
+  assert(_in_size == input._channels * input.imageSize());
+
+  if (input._channels == 1) {
+    cublasHandle_t handle; cublasCreate(&handle);
+    const float alpha(1.0), beta(0.0);
+
+    // column-major view: X is in x N (one image per column, ld = imageSize),
+    // W is stored out x in row-major = in x out column-major, so Y = W^T X
+    cublasSgemm(
+      handle,
+      CUBLAS_OP_T, CUBLAS_OP_N,
+      _out_size,            // m: rows of Y
+      input._num_images,    // n: one column per image
+      _in_size,             // k
+      &alpha,
+      _dev_data,         _in_size,              // W^T
+      input._dev_data,   input.imageSize(),     // X
+      &beta,
+      output._dev_data,  output.imageSize()     // Y
+    );
+
+    cublasDestroy(handle);
+    return output;
+  }
+
   // K runs over the padded flattened index (channel * image_size + pixel), and the weights
   // are not padded yet, so each channel's pixel count must already be a multiple of 4
-  assert(_in_size == input._channels * input.imageSize());
   assert(_in_size % 8 == 0);     // whole BK tiles, no k bounds on the A load
   assert(_out_size % 128 == 0);  // A loader has no row bounds check yet
   assert(input._num_images % 32 == 0);
-
-  Tensor output(input._num_images, _out_size, 1, 1, true, false);
 
   // x blocks over images, y blocks over output features
   dim3 blocks( (input._num_images + 127) / 128, _out_size / 128, 1 );
   dim3 threads(32, 8, 1);
 
-  Kernels::Linear<<<blocks, threads>>>(
+  Kernels::LinearGEMM<<<blocks, threads>>>(
     _dev_data,            // A - weights, out x in
     input._dev_data,      // B - TensorGEMM, gathered as one image per row
     output._dev_data,     // C - one image per row
@@ -343,6 +279,20 @@ Tensor Linear2D::operator()(TensorGEMM& input) {
     input._num_images     // batch_size
   );
   cudaDeviceSynchronize();
+
+  return output;
+}
+
+TensorGEMM Linear2D::operator()(TensorGEMM& input) {
+  // TensorGEMM is square-only: store the _out_size features as a 1-channel
+  // w x w "image" per row
+  const int w = static_cast<int>(std::lround(std::sqrt(static_cast<double>(_out_size))));
+  assert(w * w == _out_size);          // _out_size must be a perfect square for now
+
+  TensorGEMM output(input._num_images, w, 1);
+
+  // call the other overload
+  this->operator()(input, output);
 
   return output;
 }

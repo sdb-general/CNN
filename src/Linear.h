@@ -24,11 +24,10 @@ struct Linear2D{
   Linear2D& operator=(const Linear2D&)  = delete;
   Linear2D& operator=(const Linear2D&&) = delete;
 
-  Tensor  operator()( const Tensor& );
-  Tensor& operator()( const Tensor&, Tensor& );
-  Tensor  operator()( TensorGEMM& );
-  Tensor FastMatVec( const Tensor& );
-  Tensor& FastMatVec( const Tensor&, Tensor& );
+  Tensor     operator()( const Tensor& );
+  Tensor&    operator()( const Tensor&, Tensor& );
+  TensorGEMM& operator()( TensorGEMM&, TensorGEMM& );
+  TensorGEMM  operator()( TensorGEMM& );
   void CopyToDevice(float* data);
   void Clear();
   void RandomFill();
@@ -58,10 +57,3 @@ inline void Linear2D::Clear() {
 inline void Linear2D::CopyToDevice(float* src_data) {
   cudaMemcpy((void*)_dev_data, (void*)src_data, totalSize()*sizeof(float), cudaMemcpyHostToDevice);
 }
-
-// inline Tensor Linear2D::Like(Tensor& input) const {
-//   assert(input._height == 1);
-
-//   return Tensor(input._num_images, _out_size, 1, input._channels);
-// }
-

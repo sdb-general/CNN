@@ -128,13 +128,17 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
     *reinterpret_cast<float4*>(Bs + 128 * B_row + B_col) = tmp_b;
     __syncthreads();
 
+    #pragma unroll
     for (unsigned outer_idx=0; outer_idx<8; outer_idx++) {
+      #pragma unroll
       for (unsigned idx=0; idx<8; idx++) {
         regA[idx] = As[ 8*output_row_group + 128 * outer_idx + idx ];
         regB[idx] = Bs[ 8*output_col_group + 128 * outer_idx + idx ];
       }
 
+      #pragma unroll
       for (unsigned idy=0; idy<8; idy++) {
+        #pragma unroll
         for (unsigned idx=0; idx<8; idx++) {
           threadResults[ 8*idy + idx ] += regA[idy] * regB[idx];
         }
