@@ -183,11 +183,11 @@ void Linear2D::RandomFill() {
 }
 
 
-Tensor Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor& gradient) {
+void Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor& backward) {
   assert(output_deriv._width == _out_size);
   assert(input._width == _in_size);
-  assert(gradient._width  == _in_size);
-  assert(gradient._height == _out_size);
+  assert(backward._width  == _in_size);
+  assert(backward._height == _out_size);
   assert(!input._pad);
 
   cublasHandle_t handle; cublasCreate(&handle);
@@ -203,9 +203,7 @@ Tensor Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tenso
     input._dev_data,        _in_size,
     output_deriv._dev_data, _out_size,
     &beta,
-    gradient._dev_data,     _in_size);
-
-  Tensor backward(input._num_images, _in_size, 1, 1, true, input._pad);
+    _gradient,     _in_size);
 
   beta = 0.0;
 
@@ -219,8 +217,6 @@ Tensor Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tenso
     backward._dev_data,     _in_size);
 
   cublasDestroy(handle);
-
-  return backward;
 }
 
 // Batched forward pass on TensorGEMMs. Output is a 1-channel TensorGEMM: one image per row,
@@ -297,19 +293,26 @@ TensorGEMM Linear2D::operator()(TensorGEMM& input) {
   return output;
 }
 
-TensorGEMM Linear2D::Backward(TensorGEMM& input, const Tensor& output_deriv, Tensor& gradient) {
+void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output_deriv, TensorGEMM& backward) {
   const int S = input.imageSize();   // padded pixels per channel
   const int N = input._num_images;
   const int C = input._channels;
   const int M = _out_size;
   const int K = _in_size;
 
-  assert(K == C * S);
-  assert(!output_deriv._pad && output_deriv._num_images == N);
-  assert(output_deriv._width * output_deriv._height * output_deriv._channels == M);
-  assert(!gradient._pad && gradient._width == K && gradient._height == M);
+  // dY is a 1-channel TensorGEMM: row-major N x M, row stride pad4(M)
+  const int ld_dy = output_deriv._image_size;
 
-  TensorGEMM backward(N, input._width, C);
+  assert(K == C * S);
+  assert(output_deriv._num_images == N);
+  assert(output_deriv._channels   == 1);
+  assert(ld_dy == PadToBoundary(M, 4));
+
+  // caller must size backward exactly like input
+  assert(backward._num_images == N);
+  assert(backward._channels   == C);
+  assert(backward._width      == input._width);
+  assert(backward.imageSize() == S);
 
   cublasHandle_t handle; cublasCreate(&handle);
   const float alpha = 1.0f, beta_acc = 1.0f, beta_zero = 0.0f;
@@ -317,46 +320,43 @@ TensorGEMM Linear2D::Backward(TensorGEMM& input, const Tensor& output_deriv, Ten
   if (C > 1) {
     const long long ld_b = (long long)S * N;   // distance between channel blocks in a TensorGEMM
 
-    // dW_cᵀ (S x M) = X_cᵀ (S x N) · dY (N x M)
+    // weight gradient, per channel:  dW_cᵀ (S x M) += X_cᵀ (S x N) · dY (N x M)
     cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_T,
       S, M, N, &alpha,
-      input._dev_data,        S, ld_b,   // X_cᵀ: next channel is the next stacked block
-      output_deriv._dev_data, M, 0,      // dY: shared by every channel
+      input._dev_data,        S,     ld_b,   // X_cᵀ: next channel is the next stacked block
+      output_deriv._dev_data, ld_dy, 0,      // dY: shared by every channel
       &beta_acc,
-      gradient._dev_data,     K, S,      // dW_cᵀ: next channel is the next 256-wide window of W
+      _gradient,              K,     S,      // dW_cᵀ: next channel is the next S-wide window of W
       C);
 
-    // dX_cᵀ (S x N) = W_cᵀ (S x M) · dYᵀ (M x N)
+    // pass backwards, per channel:  dX_cᵀ (S x N) = W_cᵀ (S x M) · dYᵀ (M x N)
     cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_N,
       S, N, M, &alpha,
-      _dev_data,              K, S,      // W_cᵀ: next window of W
-      output_deriv._dev_data, M, 0,      // dYᵀ: shared
+      _dev_data,              K,     S,      // W_cᵀ: next S-wide window of W
+      output_deriv._dev_data, ld_dy, 0,      // dYᵀ: shared
       &beta_zero,
-      backward._dev_data,     S, ld_b,   // dX_cᵀ: next stacked block
+      backward._dev_data,     S,     ld_b,   // dX_cᵀ: next channel is the next stacked block
       C);
   }
   else {
-    // one channel: X is row-major N x K, contiguous
+    // one channel: X and dX are plain row-major N x K matrices (S == K)
 
-    // calculate error in the weights. we need to gemm the input tensor
-    // with the output tensor to create the right shape
+    // weight gradient:  dWᵀ (K x M) += Xᵀ (K x N) · dY (N x M)
     cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
       K, M, N, &alpha,
       input._dev_data,        K,
-      output_deriv._dev_data, M,
+      output_deriv._dev_data, ld_dy,
       &beta_acc,
-      gradient._dev_data,     K);
+      _gradient,              K);
 
-    // calculate error in the weights. we need to gemm the input tensor
-    // with the output tensor to create the right shape
+    // pass backwards:  dXᵀ (K x N) = Wᵀ (K x M) · dYᵀ (M x N)
     cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
       K, N, M, &alpha,
       _dev_data,              K,
-      output_deriv._dev_data, M,
+      output_deriv._dev_data, ld_dy,
       &beta_zero,
       backward._dev_data,     K);
   }
 
   cublasDestroy(handle);
-  return backward;
 }

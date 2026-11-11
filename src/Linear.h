@@ -13,6 +13,9 @@ struct Linear2D{
   const bool _with_relu;
   float* _dev_data;
 
+  // scratch space to store the gradient for this layer specifically
+  float* _gradient;
+
   bool _fast_matvec = false;
 
   // one normal constructor and delete the rest
@@ -34,8 +37,9 @@ struct Linear2D{
 
   Tensor Like(Tensor&) const;
 
-  Tensor Backward(const Tensor& input, const Tensor& output_deriv, Tensor& gradient);
-  TensorGEMM Backward(TensorGEMM& input, const Tensor& output_deriv, Tensor& gradient);
+  void Backward(const Tensor& input, const Tensor& output_deriv, Tensor& backward);
+  void Backward(TensorGEMM& input, const TensorGEMM& output_deriv, TensorGEMM& backward);
+  void ZeroGrad() const { cudaMemset( _gradient, 0, totalSizePadded() * sizeof(float) ); }
 
   inline size_t totalSize() const { return _in_size*_out_size; }
   inline size_t totalSizePadded() const { return _in_size*_out_size; }
@@ -46,12 +50,18 @@ inline Linear2D::Linear2D(int in_size, int out_size, bool with_relu)
     _in_padding(PadToBoundary(in_size)), _out_padding(PadToBoundary(out_size))
 {
   _dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
+  _gradient = Utils::GetDeviceArray<float>( totalSizePadded() );
 }
 
 inline void Linear2D::Clear() {
   if(_dev_data) {
     cudaFree(_dev_data);
     _dev_data = nullptr;
+  }
+  if(_gradient) {
+    cudaFree(_gradient);
+    _gradient = nullptr;
+
   }
 }
 
