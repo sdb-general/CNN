@@ -296,3 +296,67 @@ TensorGEMM Linear2D::operator()(TensorGEMM& input) {
 
   return output;
 }
+
+TensorGEMM Linear2D::Backward(TensorGEMM& input, const Tensor& output_deriv, Tensor& gradient) {
+  const int S = input.imageSize();   // padded pixels per channel
+  const int N = input._num_images;
+  const int C = input._channels;
+  const int M = _out_size;
+  const int K = _in_size;
+
+  assert(K == C * S);
+  assert(!output_deriv._pad && output_deriv._num_images == N);
+  assert(output_deriv._width * output_deriv._height * output_deriv._channels == M);
+  assert(!gradient._pad && gradient._width == K && gradient._height == M);
+
+  TensorGEMM backward(N, input._width, C);
+
+  cublasHandle_t handle; cublasCreate(&handle);
+  const float alpha = 1.0f, beta_acc = 1.0f, beta_zero = 0.0f;
+
+  if (C > 1) {
+    const long long ld_b = (long long)S * N;   // distance between channel blocks in a TensorGEMM
+
+    // dW_cᵀ (S x M) = X_cᵀ (S x N) · dY (N x M)
+    cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+      S, M, N, &alpha,
+      input._dev_data,        S, ld_b,   // X_cᵀ: next channel is the next stacked block
+      output_deriv._dev_data, M, 0,      // dY: shared by every channel
+      &beta_acc,
+      gradient._dev_data,     K, S,      // dW_cᵀ: next channel is the next 256-wide window of W
+      C);
+
+    // dX_cᵀ (S x N) = W_cᵀ (S x M) · dYᵀ (M x N)
+    cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_N,
+      S, N, M, &alpha,
+      _dev_data,              K, S,      // W_cᵀ: next window of W
+      output_deriv._dev_data, M, 0,      // dYᵀ: shared
+      &beta_zero,
+      backward._dev_data,     S, ld_b,   // dX_cᵀ: next stacked block
+      C);
+  }
+  else {
+    // one channel: X is row-major N x K, contiguous
+
+    // calculate error in the weights. we need to gemm the input tensor
+    // with the output tensor to create the right shape
+    cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+      K, M, N, &alpha,
+      input._dev_data,        K,
+      output_deriv._dev_data, M,
+      &beta_acc,
+      gradient._dev_data,     K);
+
+    // calculate error in the weights. we need to gemm the input tensor
+    // with the output tensor to create the right shape
+    cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
+      K, N, M, &alpha,
+      _dev_data,              K,
+      output_deriv._dev_data, M,
+      &beta_zero,
+      backward._dev_data,     K);
+  }
+
+  cublasDestroy(handle);
+  return backward;
+}

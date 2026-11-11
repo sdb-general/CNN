@@ -35,6 +35,7 @@ struct Linear2D{
   Tensor Like(Tensor&) const;
 
   Tensor Backward(const Tensor& input, const Tensor& output_deriv, Tensor& gradient);
+  TensorGEMM Backward(TensorGEMM& input, const Tensor& output_deriv, Tensor& gradient);
 
   inline size_t totalSize() const { return _in_size*_out_size; }
   inline size_t totalSizePadded() const { return _in_size*_out_size; }
