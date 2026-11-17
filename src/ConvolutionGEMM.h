@@ -34,6 +34,9 @@ struct Convolution2DGEMM {
   Convolution2DGEMM& operator=(Convolution2DGEMM&&) = default;
 
   TensorGEMM operator()( Tensor& );
+  TensorGEMM operator()( TensorGEMM& );
+  void operator()( Tensor&, TensorGEMM& );
+  void operator()( TensorGEMM&, TensorGEMM& );
 
   // Slight red herring.
   inline size_t totalSize() const { return _M*_K; };

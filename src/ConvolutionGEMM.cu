@@ -46,16 +46,31 @@ void Convolution2DGEMM::ConvertFromConvolution2D(Convolution2D& conv) {
   Kernels::ConvertConvolutionToGEMM<<<blocks, threads>>>( _dev_data, conv._dev_data, conv._size, conv._in_channels, _K );
 }
 
-
-// we want to write the operator that produces a tensor gemm... First we need to write
-// the tensorgemm struct and give it some basic stuff
+// Allocating overloads: build the output TensorGEMM, then call the in-place versions.
 TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
+  TensorGEMM output( input._num_images, _output_tensor_width, _out_channels );
+  this->operator()(input, output);
+  return output;
+}
+
+TensorGEMM Convolution2DGEMM::operator()(TensorGEMM& input) {
+  TensorGEMM output( input._num_images, _output_tensor_width, _out_channels );
+  this->operator()(input, output);
+  return output;
+}
+
+// Tensor -> TensorGEMM
+void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
   assert((_N * input._num_images) % 128 == 0);
   assert(_stride == 1);
   assert(_padding == 0);
+  assert(input._channels == _in_channels);
+  assert(input._width    == _input_tensor_width);
 
-  // allocate the output tensor
-  TensorGEMM output( input._num_images, _output_tensor_width, _out_channels );
+  assert(output._num_images == input._num_images);
+  assert(output._channels   == _out_channels);
+  assert(output._width      == _output_tensor_width);
+  assert(output.imageSize() == _N);
 
   // each X block consumes 128 cols from the fully constructed B matrix
   // each Y block consumes 128 rows from the fully constructed A matrix
@@ -77,6 +92,37 @@ TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
     input._num_images       // batch_size
   );
   cudaDeviceSynchronize();
+}
 
-  return output;
+// TensorGEMM -> TensorGEMM
+void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
+  assert((_N * input._num_images) % 128 == 0);
+  assert(_stride == 1);
+  assert(_padding == 0);
+  assert(input._channels == _in_channels);
+  assert(input._width    == _input_tensor_width);
+
+  assert(output._num_images == input._num_images);
+  assert(output._channels   == _out_channels);
+  assert(output._width      == _output_tensor_width);
+  assert(output.imageSize() == _N);
+
+  dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
+  dim3 threads(32,8,1);
+
+  Kernels::Convolution2DGEMM_To_GEMM<<<blocks, threads>>>(
+    _dev_data,              // A - the weight matrix, M x K
+    input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
+    output._dev_data,       // C
+    _size,                  // filter_size
+    _in_channels,
+    _M,                     // out_channels
+    _K,                     // common dimension - filter_size^2 * in_channels
+    _output_tensor_width,   // output_image_size      - output WIDTH
+    _N,                     // output_image_size_flat - pad(width^2, 4)
+    input._width,           // input_image_size       - row stride (TensorGEMM rows aren't padded)
+    input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
+    input._num_images       // batch_size
+  );
+  cudaDeviceSynchronize();
 }

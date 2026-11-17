@@ -140,7 +140,7 @@ int main() {
   ok &= Check("linear1 weight gradient (128 ch):  ", dw1_gemm     == dw1_reg);
   ok &= Check("linear1 passed backwards (128 ch): ", dx_converted == dx_reg);
 
-  std::cout << "overall:                            " << (ok ? "PASS" : "FAIL") << "\n";
+  std::cout << "overall:                           " << (ok ? "PASS" : "FAIL") << "\n";
   assert(ok);
 
   linear1.Clear();      linear2.Clear();

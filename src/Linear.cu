@@ -4,6 +4,7 @@
 #include "Utils.h"
 #include <cassert>
 #include <cublas_v2.h>
+#include "Kernels.h"
 
 namespace Kernels{
 
@@ -30,11 +31,6 @@ __global__ void LinearGEMM(
   __shared__ __align__(16) float Bs[BK * BN];
   // thread local results in registes
   float threadResults[8*8] = {0};
-  float regA[8] = {0};
-  float regB[8] = {0};
-
-  const unsigned A_row = threadIdx.y * 16 + threadIdx.x / 2; // + blockIdx.y * 128
-  const unsigned A_col = threadIdx.x & 1; // this needs to be modified when we move across K blocks
 
   const unsigned B_row = threadIdx.y * 16 + threadIdx.x / 2;   // image within this 128-image tile
   const unsigned B_col = threadIdx.x & 1;                      // first or second float4 of the 8 k's
@@ -54,13 +50,7 @@ __global__ void LinearGEMM(
 
   // outer loop over K
   for (unsigned k_idx=0; k_idx<K; k_idx+=8) {
-    // load from A
-    float4* tmp = reinterpret_cast<float4*>(A + K*(A_row + blockIdx.y * 128 ) + k_idx + 4*A_col);
-    // now write into As. our smem rows are 128 wide
-    As[ A_row + 128*(A_col*4 + 0) ] = tmp->x;
-    As[ A_row + 128*(A_col*4 + 1) ] = tmp->y;
-    As[ A_row + 128*(A_col*4 + 2) ] = tmp->z;
-    As[ A_row + 128*(A_col*4 + 3) ] = tmp->w;
+    LoadATile(As, A, K, k_idx);
 
     // padded k -> (channel, pixel). S and k are both multiples of 4,
     // so pixel is a multiple of 4 and the float4 is 16B aligned
@@ -82,24 +72,13 @@ __global__ void LinearGEMM(
 
     __syncthreads();
 
-    // compute
-    for (unsigned outer_idx=0; outer_idx<8; outer_idx++) {
-      for (unsigned idx=0; idx<8; idx++) {
-        regA[idx] = As[ 8*output_row_group + 128 * outer_idx + idx ];
-        regB[idx] = Bs[ 8*output_col_group + 128 * outer_idx + idx ];
-      }
+    AccumulateTile(threadResults, As, Bs, output_row_group, output_col_group);
 
-      for (unsigned idy=0; idy<8; idy++) {
-        for (unsigned idx=0; idx<8; idx++) {
-          threadResults[ 8*idy + idx ] += regA[idy] * regB[idx];
-        }
-      }
-
-    }
     __syncthreads();
   }
 
-  // write back to C
+  // write back to C. We can't reuse the StoreCTile device function right now since
+  // we need it to be transposed here
   // C is N x ld_c, one image per row (single-channel TensorGEMM, ld_c = pad4(M))
   const unsigned ld_c = PadToBoundary(M, 4);   // or pass it in as output_image_size_flat
 

@@ -1,0 +1,86 @@
+#pragma once
+
+namespace Kernels{
+
+// harcoding 128 since we designed this for writing 128*128 tiles per block back to main memory
+__device__ __forceinline__ void
+LoadATile(
+  float (&As)[128*8],
+  const float* __restrict__ A,
+  unsigned K, unsigned k_idx
+) {
+  const unsigned A_row = threadIdx.y * 16 + threadIdx.x / 2; // + blockIdx.y * 128
+  const unsigned A_col = threadIdx.x & 1; // this needs to be modified when we move across K blocks
+  
+  // load A. this is more straightforward
+  // move down A_row number of rows. We move across 8 per k index, and finally A_col is 0 or 1.
+  const float4* tmp = reinterpret_cast<const float4*>(A + K*(A_row + blockIdx.y * 128 ) + k_idx + 4*A_col);
+  // now write into As. our smem rows are 128 wide
+  As[ A_row + 128*(A_col*4 + 0) ] = tmp->x;
+  As[ A_row + 128*(A_col*4 + 1) ] = tmp->y;
+  As[ A_row + 128*(A_col*4 + 2) ] = tmp->z;
+  As[ A_row + 128*(A_col*4 + 3) ] = tmp->w;
+}
+
+__device__ __forceinline__ void
+AccumulateTile(
+  float (&threadResults)[8*8],
+  const float (&As)[128 * 8],
+  const float (&Bs)[128 * 8],
+  unsigned output_row_group, unsigned output_col_group
+) {
+  float regA[8] = {0};
+  float regB[8] = {0};
+
+  #pragma unroll
+  for (unsigned outer_idx=0; outer_idx<8; outer_idx++) {
+    #pragma unroll
+    for (unsigned idx=0; idx<8; idx++) {
+      regA[idx] = As[ 8*output_row_group + 128 * outer_idx + idx ];
+      regB[idx] = Bs[ 8*output_col_group + 128 * outer_idx + idx ];
+    }
+
+    #pragma unroll
+    for (unsigned idy=0; idy<8; idy++) {
+      #pragma unroll
+      for (unsigned idx=0; idx<8; idx++) {
+        threadResults[ 8*idy + idx ] += regA[idy] * regB[idx];
+      }
+    }
+
+  }
+}
+
+__device__ __forceinline__ void
+StoreCTile(
+  float (&threadResults)[8*8],
+  float* __restrict__ C,
+  const unsigned ld_c, // row stride - how many floats per row of the C matrix?
+  const unsigned output_row_group,
+  const unsigned output_col_group
+) {
+  // Reminder - each block writes 128*128 back to C. So we need
+  // to move down blockIdx.y * 128 rows, and move along 
+  // blockIdx.x cols. output_row_group pertains to this thread's
+  // position within the block, i.e. each thread is writing
+  // an 8*8 tile back to C, and we need to move across/down
+  // accordingly.
+  float* C_thread = C
+    + ( blockIdx.y * 128 + output_row_group * 8 ) * ld_c
+    +   blockIdx.x * 128 + output_col_group * 8;
+
+  #pragma unroll
+  for (unsigned idy = 0; idy < 8; idy++) {
+    #pragma unroll
+    for (unsigned idx = 0; idx < 8; idx += 4) {
+      *reinterpret_cast<float4*>( C_thread + idy * ld_c + idx ) = make_float4(
+        threadResults[ 8*idy + idx + 0 ],
+        threadResults[ 8*idy + idx + 1 ],
+        threadResults[ 8*idy + idx + 2 ],
+        threadResults[ 8*idy + idx + 3 ]
+      );
+    }
+  }
+}
+
+}
