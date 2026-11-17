@@ -62,8 +62,6 @@ TensorGEMM Convolution2DGEMM::operator()(TensorGEMM& input) {
 // Tensor -> TensorGEMM
 void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
   assert((_N * input._num_images) % 128 == 0);
-  assert(_stride == 1);
-  assert(_padding == 0);
   assert(input._channels == _in_channels);
   assert(input._width    == _input_tensor_width);
 
@@ -82,12 +80,15 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
     input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
     output._dev_data,       // C
     _size,                  // filter_size
-    _in_channels,
-    _M,                     // out_channels
-    _K,                     // common dimension - filter_size^2 * in_channels
+    _in_channels,           // in_channels
+    _M,                     // M - out_channels, padded to 128
+    _K,                     // K - filter_size^2 * in_channels, padded to 8
     _output_tensor_width,   // output_image_size      - output WIDTH
     _N,                     // output_image_size_flat - pad(width^2, 4)
-    input._width_padding,   // input_image_size       - input ROW STRIDE
+    input._width,           // input_width            - logical width, for the padding bounds check
+    input._width_padding,   // input_row_stride       - Tensor rows are padded
+    _stride,                // stride
+    _padding,               // padding
     input.imageSize(),      // input_image_size_flat  - channel stride
     input._num_images       // batch_size
   );
@@ -97,8 +98,6 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
 // TensorGEMM -> TensorGEMM
 void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
   assert((_N * input._num_images) % 128 == 0);
-  assert(_stride == 1);
-  assert(_padding == 0);
   assert(input._channels == _in_channels);
   assert(input._width    == _input_tensor_width);
 
@@ -115,12 +114,15 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
     input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
     output._dev_data,       // C
     _size,                  // filter_size
-    _in_channels,
-    _M,                     // out_channels
-    _K,                     // common dimension - filter_size^2 * in_channels
+    _in_channels,           // in_channels
+    _M,                     // M - out_channels, padded to 128
+    _K,                     // K - filter_size^2 * in_channels, padded to 8
     _output_tensor_width,   // output_image_size      - output WIDTH
     _N,                     // output_image_size_flat - pad(width^2, 4)
-    input._width,           // input_image_size       - row stride (TensorGEMM rows aren't padded)
+    input._width,           // input_width            - logical width, for the padding bounds check
+    input._width,           // input_row_stride       - TensorGEMM rows aren't padded
+    _stride,                // stride
+    _padding,               // padding
     input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
     input._num_images       // batch_size
   );

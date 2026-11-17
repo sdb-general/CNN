@@ -24,7 +24,10 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
   int K, // this is just in_channels * filter_size * filter_size but we need it padded
   int output_image_size,
   int output_image_size_flat, // this is supposed to be pad(output_image_size*output_image_size,4)
-  int input_image_size,
+  int input_width, // logical input width (square) for the padding bounds check
+  int input_row_stride,   // floats between input rows: Tensor -> _width_padding, TensorGEMM -> _width
+  int stride,
+  int padding,
   int input_image_size_flat,
   int batch_size
 ) {
@@ -34,9 +37,6 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
   const unsigned BK = 8;
   const unsigned TM = 8;
   const unsigned TN = 8;
-
-  const unsigned padding = 0;
-  const unsigned stride = 1;
 
   // allocate space for the current blocktile in smem
   __shared__ __align__(16) float As[BM * BK];
@@ -65,67 +65,49 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
   const unsigned output_col_group = (threadIdx.y * blockDim.x + threadIdx.x) % 16;
   const unsigned output_row_group = (threadIdx.y * blockDim.x + threadIdx.x) / 16;
 
-  // outer loop over K
+  const unsigned out_pixels = output_image_size * output_image_size;
+
   for (unsigned k_idx = 0; k_idx < K; k_idx += 8) {
     LoadATile(As, A, K, k_idx);
-   
-    // next do B
-    const unsigned global_b_col = B_col + blockIdx.x * 128; // this is the output pixel (within flattened 2d image)
 
-    // which image do we care about?
-    const unsigned image_idx = global_b_col / ( output_image_size_flat );
+    const unsigned global_b_row = B_row + k_idx;
+    const bool row_ok = global_b_row < filter_size * filter_size * in_channels;
+    const unsigned in_channel = global_b_row / (filter_size * filter_size);
+    const unsigned filter_idx = global_b_row % (filter_size * filter_size);
+    const unsigned filter_x   = filter_idx % filter_size;
+    const unsigned filter_y   = filter_idx / filter_size;
+
+    const unsigned global_b_col = B_col + blockIdx.x * 128;
+    const unsigned image_idx    = global_b_col / output_image_size_flat;
+
+    // Tensor layout: images contiguous, channels contiguous within an image
+    const float* B_plane = B + (image_idx * in_channels + in_channel) * input_image_size_flat;
+
     float4 tmp_b;
-
     #pragma unroll
-    for (int i=0; i<4; i++) {
-      // modulo output_image_size * output_image_size. this makes an idx
-      // within the flattened 2d image
-      unsigned pixel_idx = (global_b_col + i) % ( output_image_size_flat );
+    for (int i = 0; i < 4; i++) {
+      const unsigned pixel_idx = (global_b_col + i) % output_image_size_flat;
+      const unsigned pixel_x   = pixel_idx % output_image_size;
+      const unsigned pixel_y   = pixel_idx / output_image_size;
 
-      // now we need an x and a y coord
-      unsigned pixel_x = pixel_idx % output_image_size;
-      unsigned pixel_y = pixel_idx / output_image_size;
+      // padding = 0, stride = 1 for now
+      const int in_x = pixel_x*stride + (int)filter_x - padding;
+      const int in_y = pixel_y*stride + (int)filter_y - padding;
+      const bool in_ok = in_x >= 0 && in_x < input_width
+                      && in_y >= 0 && in_y < input_width;
 
-      // so, we have the x,y coords of the output pixel we care about
-      // next, we need to manipulate our current row down the K dimension
-      // to figure out which part of the convolution we are interested in
-      const unsigned global_b_row = threadIdx.y + k_idx;
-      const bool row_ok = global_b_row < filter_size * filter_size * in_channels;
-
-      // which input channel do we care about?
-      const unsigned in_channel = global_b_row / (filter_size * filter_size);
-
-      // x,y coords of filter
-      const unsigned filter_idx = global_b_row % (filter_size * filter_size);
-      const unsigned filter_x = filter_idx % filter_size;
-      const unsigned filter_y = filter_idx / filter_size;
-      const unsigned out_pixels = output_image_size * output_image_size;
-
-      // so, now we have the output pixel we care about, and which part of the
-      // convolution we need. with padding fixed to 0, and stride fixed to 1,
-      // it's simple to work out where we need to look
-      // we will need to subtract padding from these later, so they
-      // can't be unsigned
-      const int in_x = pixel_x + filter_x;
-      const int in_y = pixel_y + filter_y;
-
-      // write into tmp_b
       reinterpret_cast<float*>(&tmp_b)[i] =
-        ( row_ok && pixel_idx < out_pixels ) ?
-        B[image_idx * input_image_size_flat * in_channels +
-          in_channel * input_image_size_flat +
-          in_y * input_image_size + in_x
-        ]
-        : 0.0f;
+        ( row_ok && pixel_idx < out_pixels && in_ok )
+          ? B_plane[ in_y * input_row_stride + in_x ]
+          : 0.0f;
     }
-    // write into Bs
     *reinterpret_cast<float4*>(Bs + 128 * B_row + B_col) = tmp_b;
     __syncthreads();
 
     AccumulateTile(threadResults, As, Bs, output_row_group, output_col_group);
-
     __syncthreads();
   }
+
   // write back to C
   const unsigned ld_c = output_image_size_flat * batch_size;
   StoreCTile(threadResults, C, ld_c, output_row_group, output_col_group);
@@ -139,7 +121,10 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
   int K, // this is just in_channels * filter_size * filter_size but we need it padded
   int output_image_size,
   int output_image_size_flat, // this is supposed to be pad(output_image_size*output_image_size,4)
-  int input_image_size,
+  int input_width, // logical input width (square) for the padding bounds check
+  int input_row_stride,   // floats between input rows: Tensor -> _width_padding, TensorGEMM -> _width
+  int stride,
+  int padding,
   int input_image_size_flat,
   int batch_size
 ) {
@@ -148,9 +133,6 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
   const unsigned BK = 8;
   const unsigned TM = 8;
   const unsigned TN = 8;
-
-  const unsigned padding = 0;
-  const unsigned stride = 1;
 
   // allocate space for the current blocktile in smem
   __shared__ __align__(16) float As[BM * BK];
@@ -212,12 +194,14 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
       const unsigned pixel_y   = pixel_idx / output_image_size;
 
       // padding = 0, stride = 1 for now
-      const int in_x = pixel_x + filter_x;
-      const int in_y = pixel_y + filter_y;
+      const int in_x = pixel_x*stride + (int)filter_x - padding;
+      const int in_y = pixel_y*stride + (int)filter_y - padding;
+      const bool in_ok = in_x >= 0 && in_x < input_width
+                      && in_y >= 0 && in_y < input_width;
 
       reinterpret_cast<float*>(&tmp_b)[i] =
-        ( row_ok && pixel_idx < out_pixels )
-          ? B_plane[ in_y * input_image_size + in_x ]
+        ( row_ok && pixel_idx < out_pixels && in_ok )
+          ? B_plane[ in_y * input_row_stride + in_x ]
           : 0.0f;
     }
     *reinterpret_cast<float4*>(Bs + 128 * B_row + B_col) = tmp_b;
