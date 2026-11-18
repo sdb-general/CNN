@@ -128,3 +128,53 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
   );
   cudaDeviceSynchronize();
 }
+
+// Weight gradient. input is the TensorGEMM that went into the forward pass,
+// output_deriv is dL/dY in the same layout as the forward output.
+// Writes every element of gradient, including the padded rows/cols, so it
+// doesn't need clearing beforehand.
+//
+// Careful with naming: in this class _K is the padded tap count and _N is the
+// output slot size. In the gradient GEMM those swap roles: taps are N (cols of dW)
+// and output slots * batch are K (the summed dimension).
+//
+// And yeah, claude wrote the comment
+void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_deriv, float* gradient) {
+  constexpr unsigned BM = 64;
+  constexpr unsigned BN = 64;
+  constexpr unsigned BK = 8;
+
+  assert(input._channels == _in_channels);
+  assert(input._width    == _input_tensor_width);
+
+  assert(output_deriv._num_images == input._num_images);
+  assert(output_deriv._channels   == _out_channels);
+  assert(output_deriv._width      == _output_tensor_width);
+  assert(output_deriv.imageSize() == _N);
+
+  assert(_M % BM == 0);                              // every block row of dW exists
+  assert(_K % 8  == 0);                              // patches are wholly in or out, float4 aligned
+  assert((_N * input._num_images) % BK == 0);        // no partial step along K
+
+  // x blocks walk the taps (cols of dW), y blocks walk the out channels (rows of dW)
+  dim3 blocks( (_K + BN - 1) / BN, _M / BM, 1 );
+  dim3 threads( (BM/8) * (BN/8), 1, 1 );             // 64, flat
+
+  Kernels::Convolution2DGEMMGradient<BM, BN, BK><<<blocks, threads>>>(
+    input._dev_data,                  // X  - forward input (gathered from)
+    output_deriv._dev_data,           // dY - plain load, already M x K
+    gradient,                         // dW - same layout as the weights
+    _out_channels,                    // out_channels  - real M
+    _size * _size * _in_channels,     // N             - real tap count
+    _K,                               // dW_row_stride - padded tap count
+    _size,                            // filter_size
+    _stride,                          // stride
+    _padding,                         // padding
+    _output_tensor_width,             // out_width
+    _N,                               // out_slot      - pad(out_width^2, 4)
+    input._width,                     // in_width
+    input.imageSize(),                // in_slot       - pad(in_width^2, 4)
+    input._num_images                 // batch_size
+  );
+  cudaDeviceSynchronize();
+}

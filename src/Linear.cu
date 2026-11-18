@@ -72,7 +72,7 @@ __global__ void LinearGEMM(
 
     __syncthreads();
 
-    AccumulateTile(threadResults, As, Bs, output_row_group, output_col_group);
+    AccumulateTile<128,128>(threadResults, As, Bs, output_row_group, output_col_group);
 
     __syncthreads();
   }

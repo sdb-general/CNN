@@ -152,7 +152,6 @@ Convolution2DGradient( Tensor input, Tensor output_deriv, ::Convolution2D gradie
       // pointer to the output (smaller)
       float* output_ptr = output_deriv._dev_data + bid_x*output_deriv.imageSize() + im*output_deriv.channelSize();
   
-  
       for (int i=0; i<output_deriv._height; i++) {
         for (int j=0; j<output_deriv._width; j++) {
           int I = in_x + j*stride - padding;
@@ -300,7 +299,7 @@ Tensor Convolution2D::Backward(Tensor& input, Tensor& output_deriv, Tensor& grad
   // One flattened x block to cover the whole image, one y block per channel and finally
   // one z block per image
   dim3 blocks2(1+input._width*input._height/32, this->_in_channels, input._num_images);
-  dim3 threads2(32,32,1);
+  dim3 threads2(32,1,1);
   Kernels::Convolution2DBackprop<<<blocks2, threads2>>>( output_deriv, passback, *this );
   cudaDeviceSynchronize();
 

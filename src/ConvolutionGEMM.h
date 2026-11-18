@@ -38,6 +38,9 @@ struct Convolution2DGEMM {
   void operator()( Tensor&, TensorGEMM& );
   void operator()( TensorGEMM&, TensorGEMM& );
 
+  // dW = dY x im2col(X)^T. gradient must hold totalSize() floats (same layout as _dev_data)
+  void WeightGradient( TensorGEMM& input, TensorGEMM& output_deriv, float* gradient );
+
   // Slight red herring.
   inline size_t totalSize() const { return _M*_K; };
 

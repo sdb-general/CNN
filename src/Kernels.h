@@ -22,11 +22,15 @@ LoadATile(
   As[ A_row + 128*(A_col*4 + 3) ] = tmp->w;
 }
 
+// template params indicate:
+// A_LD - how many rows from logical A matrix to load. Shape is A_LD * 8
+// B_LD - ditto for columns. Shape is 8 * B_LD
+template <unsigned A_LD, unsigned B_LD, unsigned BK = 8>
 __device__ __forceinline__ void
 AccumulateTile(
   float (&threadResults)[8*8],
-  const float (&As)[128 * 8],
-  const float (&Bs)[128 * 8],
+  const float (&As)[A_LD * BK],
+  const float (&Bs)[B_LD * BK],
   unsigned output_row_group, unsigned output_col_group
 ) {
   float regA[8] = {0};
@@ -36,8 +40,8 @@ AccumulateTile(
   for (unsigned outer_idx=0; outer_idx<8; outer_idx++) {
     #pragma unroll
     for (unsigned idx=0; idx<8; idx++) {
-      regA[idx] = As[ 8*output_row_group + 128 * outer_idx + idx ];
-      regB[idx] = Bs[ 8*output_col_group + 128 * outer_idx + idx ];
+      regA[idx] = As[ 8*output_row_group + A_LD * outer_idx + idx ];
+      regB[idx] = Bs[ 8*output_col_group + B_LD * outer_idx + idx ];
     }
 
     #pragma unroll

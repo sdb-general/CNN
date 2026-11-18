@@ -104,7 +104,7 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
     *reinterpret_cast<float4*>(Bs + 128 * B_row + B_col) = tmp_b;
     __syncthreads();
 
-    AccumulateTile(threadResults, As, Bs, output_row_group, output_col_group);
+    AccumulateTile<128, 128>(threadResults, As, Bs, output_row_group, output_col_group);
     __syncthreads();
   }
 
@@ -207,12 +207,203 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
     *reinterpret_cast<float4*>(Bs + 128 * B_row + B_col) = tmp_b;
     __syncthreads();
 
-    AccumulateTile(threadResults, As, Bs, output_row_group, output_col_group);
+    AccumulateTile<128,128>(threadResults, As, Bs, output_row_group, output_col_group);
     __syncthreads();
   }
 
   const unsigned ld_c = output_image_size_flat * batch_size;
   StoreCTile(threadResults, C, ld_c, output_row_group, output_col_group);
+}
+
+// Weight gradient: dW = dY x im2col(X)^T
+// One block per BM x BN tile of dW; each thread owns a TM x TN patch.
+// The launch bounds should evaluate to 64, with 8*8 patches per thread
+// and 64*64 patches per block
+//
+// Note that the load from dY into As is just a normal GEMM load, no gathering.
+// That's because dY tensor already has the correct shape, i.e. 
+// out_channels * ( output_image_size^2 * batch_size )
+//
+//
+template <unsigned BM = 64, unsigned BN = 64, unsigned BK = 8,
+          unsigned TM = 8,  unsigned TN = 8>
+__global__ __launch_bounds__((BM/TM) * (BN/TN)) void Convolution2DGEMMGradient(
+  float* __restrict__ X,  // original input to the convolution
+  float* __restrict__ dY, // gradient of the output
+  float* __restrict__ dW, // gradient of the convolution,
+
+  // dW geometry
+  int out_channels,       // real M
+  int N,                  // real in_channels * filter_size^2 (not padded)
+  int dW_row_stride,      // width of the dW row (basically N, but padded)
+
+  // filter
+  int filter_size,
+  int stride,
+  int padding,
+
+  // dY geometry (the summed dimension)
+  int out_width,          // decode pixel_idx -> (y, x)
+  int out_slot,           // pad(out_width^2, 4); real pixels = out_width^2. The number of cols of logical B is out_width^2*batch_size = out_slot * batch_size
+
+  // X geometry (the gathered operand)
+  int in_width,
+  int in_slot,            // pad(in_width^2, 4)
+
+  int batch_size          // row strides are slot * batch_size for both tensors
+) {
+  // Shared-memory tiles for one BK-wide step of the summed (pixel) dimension.
+  // Both are stored k-major, so each thread's inner product reads contiguous runs.
+  __shared__ __align__(16) float As[BK * BM];  // dY tile, transposed:   As[k*BM     + m]
+  // TODO; change BN to BN_PAD = BN+4 to reduce bank conflicts
+  __shared__ __align__(16) float Bs[BK * BN];  // im2col(X)^T tile:      Bs[k*BN_PAD + n]
+
+  // one thread per row of the dY tile, two float4s per row
+  static_assert(BM == (BM/TM) * (BN/TN), "As load assumes one thread per tile row");
+  static_assert(BK == 8,                 "As load assumes two float4s per row");
+
+  const unsigned K = out_slot * batch_size; // row stride of dY (TensorGEMM)
+
+  // Here we make use of the term "tap" to mean position in the filter, i.e. an
+  // (x,y) pair within the filter
+  //
+  // Setup before we gather into Bs
+
+  // The Bs tile is BK (8) pixel slots * BN (64) taps = 512 values in total
+  // We aim to run with 64 threads, so that's 8 each
+
+  constexpr unsigned num_threads     = (BM/TM) * (BN/TN);  // How many pixels we write per block divided by how many we write per thread. usually evaluates to 64
+  constexpr unsigned taps_per_pass   = num_threads / BK;   // How many columns of the smem array do we cover at once? One tap resides in one column, and we aim to write to 8 at once
+  constexpr unsigned taps_per_thread = BN / taps_per_pass; // 8
+  static_assert( num_threads % BK == 0, "Bs gather assumes whole passes over BK" );
+
+  // To make sure the loads/stores are coalescing (as far as possible), we do some
+  // weird loads into shared memory.
+  //
+  // Each thread writes to exactly one row (i.e. handles the various taps of one pixel)
+  // Within each row, this thread writes to every 8th column.
+  // So thread 0 writes to row 0, col 0, 8, etc
+  // Thread 1    writes to row 1, col 0, 8, etc...
+
+  // pixel position (i.e. which row this thread wants)
+  const unsigned b_p  = threadIdx.x % BK;
+  // position along n0 axis
+  const unsigned b_n0 = threadIdx.x / BK;
+
+  const unsigned ld_x       = in_slot * batch_size;       // row stride of X (TensorGEMM)
+  const unsigned out_pixels = out_width * out_width;
+  const unsigned F2         = filter_size * filter_size;
+
+  // The taps that a thread owns are the same as we move down K. It's fixed by the global
+  // x thread. So, we can decode them once
+  int  tap_offset[taps_per_thread]; // should be 8
+  int  tap_fy[taps_per_thread];
+  int  tap_fx[taps_per_thread];
+  bool tap_ok[taps_per_thread];
+
+  #pragma unroll
+  for (unsigned j=0; j < taps_per_thread; j++) {
+    // BN is block stride across N, 64. calculate how far along logical B matrix
+    // this current thread is
+    const unsigned n = blockIdx.x * BN + b_n0 + j * taps_per_pass;
+    // divide by filter_size^2 to determine input channel
+    const unsigned c = n / F2;
+    // which filter? take the modulo of filter_size^2 to work it out
+    const unsigned f = n % F2;
+
+    tap_ok[j]     = n < N;
+    tap_offset[j] = c * ld_x;        // move down c rows of the X tensor based on which channel we want
+    // based on our thread, we've worked out which logical column of the B matrix we handle. The columns
+    // stride filter_size^2 * in_channels, and we've already calculated f within [0, F2). Now just divide
+    // and modulo to determine the x/y position in the filter
+    tap_fy[j]     = f / filter_size;
+    tap_fx[j]     = f % filter_size;
+  }
+
+  // thread local results in registers. Each thread owns an 8*8 patch of dW
+  float threadResults[TM*TN] = {0};
+
+  // 64 threads as an 8*8 grid of patches over the 64*64 block tile
+  const unsigned output_row_group = threadIdx.x / (BN/TN); // which 8 output channels
+  const unsigned output_col_group = threadIdx.x % (BN/TN); // which 8 taps
+
+  for (unsigned k_idx = 0; k_idx < K; k_idx += BK) {
+    // load the dY tile into As, transposed. Thread t reads 8 consecutive
+    // summed columns of dY row (blockIdx.y*BM + t) and writes them down
+    // column t of As, so As[k*BM + m] holds dY[m][k_idx + k]
+    const unsigned m      = blockIdx.y * BM + threadIdx.x;
+    const bool     row_ok = m < out_channels;
+
+    const float4* src = reinterpret_cast<const float4*>(dY + m * K + k_idx); // K is the row stride of logical A, i.e. out_slot * batch_size
+    const float4  lo  = row_ok ? src[0] : make_float4(0.f, 0.f, 0.f, 0.f);
+    const float4  hi  = row_ok ? src[1] : make_float4(0.f, 0.f, 0.f, 0.f);
+
+    As[ 0*BM + threadIdx.x ] = lo.x;
+    As[ 1*BM + threadIdx.x ] = lo.y;
+    As[ 2*BM + threadIdx.x ] = lo.z;
+    As[ 3*BM + threadIdx.x ] = lo.w;
+    As[ 4*BM + threadIdx.x ] = hi.x;
+    As[ 5*BM + threadIdx.x ] = hi.y;
+    As[ 6*BM + threadIdx.x ] = hi.z;
+    As[ 7*BM + threadIdx.x ] = hi.w;
+
+    // now the load into Bs
+    const unsigned slot  = k_idx + b_p;     // move down b_p rows
+    const unsigned image = slot / out_slot; // out_slot is the size of each image flattened
+    const unsigned pixel = slot % out_slot;
+    const bool    pix_ok = pixel < out_pixels;
+
+    // input position of the top-left corner of the filter window
+    const int base_x = (int)(pixel % out_width) * stride - padding;
+    const int base_y = (int)(pixel / out_width) * stride - padding;
+
+    const float* X_img = X + image * in_slot; // in_slot is input_image_size^2
+
+    #pragma unroll
+    for (unsigned j=0; j<taps_per_thread; j++) {
+      const int in_y = base_y + tap_fy[j];
+      const int in_x = base_x + tap_fx[j];
+      const bool ok  = pix_ok and tap_ok[j]
+                   and in_y >=0 and in_y < in_width
+                   and in_x >=0 and in_x < in_width;
+      Bs[ b_p * BN + b_n0 + j * taps_per_pass ] = ok ?
+        X_img[ tap_offset[j] + in_y * in_width + in_x ] : 0.0f;
+    }
+
+    __syncthreads();
+
+    AccumulateTile<BM, BN>(threadResults, As, Bs, output_row_group, output_col_group);
+    // wait for everyone to finish reading before the next step overwrites As and Bs
+    __syncthreads();
+  }
+
+  // Write back to dW. Same layout as the GEMM weights: M rows, dW_row_stride cols.
+  // Rows are padded to 128 in the allocation, so every row in this block exixts.
+  // Cols are only padded to 8, so the last block in x may hang off the end
+  //
+  // Patches are 8 wide and start on multiple of 8, and dW_row_stride is a multiple
+  // of 8, so a patch is wither entirely inside dW or entirely outside.
+  //
+  const unsigned row0 = blockIdx.y * BM + output_row_group * TM;
+  const unsigned col0 = blockIdx.x * BN + output_col_group * TN;
+
+  if (col0 < dW_row_stride) {
+    float* dW_thread = dW + row0 * dW_row_stride + col0;
+
+    #pragma unroll
+    for (unsigned idy=0; idy<TM; idy++) {
+      #pragma unroll
+      for (unsigned idx=0; idx<TN; idx+=4) {
+        *reinterpret_cast<float4*>( dW_thread + idy * dW_row_stride + idx ) = make_float4(
+          threadResults[ TN*idy + idx + 0 ],
+          threadResults[ TN*idy + idx + 1 ],
+          threadResults[ TN*idy + idx + 2 ],
+          threadResults[ TN*idy + idx + 3 ]
+        );
+      }
+    }
+  }
+
 }
 
 } // namespace Kernels
