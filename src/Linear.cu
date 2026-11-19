@@ -114,6 +114,8 @@ __global__ void LinearGEMM(
 
 Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
   assert(!input._pad and !output._pad);
+  // a Tensor's features are packed, so the weights may only be padded at the end of each row
+  assert((_in_channels == 1 or _in_pixels == _in_stride) && "Linear2D: per-channel padded weights need a TensorGEMM input");
 
   // TODO: re-introduce the assert!!!
 
@@ -133,7 +135,7 @@ Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
     input._num_images,    // n: one column per image
     _in_size,             // k
     &alpha,
-    _dev_data,        _in_size,       // W, seen as in x out col-major, transposed
+    _dev_data,        _ld,            // W, seen as in x out col-major (row stride _ld), transposed
     input._dev_data,  input_stride,   // X: in x N
     &beta,
     output._dev_data, output_stride   // Y: out x N
@@ -158,7 +160,43 @@ Tensor Linear2D::operator()(const Tensor& input) {
 }
 
 void Linear2D::RandomFill() {
-  Utils::RandomFill(_dev_data, totalSize());
+  Utils::RandomFill(_dev_data, totalSizePadded());
+  ZeroPadding(_dev_data);
+}
+
+// zero the padding columns: (_out_size * _in_channels) rows of _in_stride, the last
+// _in_stride - _in_pixels of each are padding
+void Linear2D::ZeroPadding(float* data) const {
+  if (_in_stride == _in_pixels) return;
+  cudaMemset2D(
+    data + _in_pixels, _in_stride*sizeof(float), 0,
+    (_in_stride - _in_pixels)*sizeof(float), (size_t)_out_size*_in_channels);
+}
+
+// the packed layer's rows are _in_size long, so they also read as (_out_size * _in_channels)
+// rows of _in_pixels. Scatter those into this layer's padded rows of _in_stride
+void Linear2D::ConvertFromLinear2D(const Linear2D& packed) {
+  assert(packed.isPacked()                && "ConvertFromLinear2D: source must have no padding");
+  assert(packed._in_size  == _in_size     && "ConvertFromLinear2D: input size mismatch");
+  assert(packed._out_size == _out_size    && "ConvertFromLinear2D: output size mismatch");
+  assert(packed._dev_data != nullptr and _dev_data != nullptr);
+
+  cudaMemcpy2D(
+    _dev_data,        _in_stride*sizeof(float),
+    packed._dev_data, _in_pixels*sizeof(float),
+    _in_pixels*sizeof(float), (size_t)_out_size*_in_channels,
+    cudaMemcpyDeviceToDevice);
+  ZeroPadding(_dev_data);
+}
+
+// The weights describe this input if the padded and real sizes agree, and either the
+// channel blocks line up or there is no padding anywhere (then any channel split reads the same)
+static bool MatchesInputLayout(const Linear2D& layer, const TensorGEMM& input) {
+  const int C = input._channels;
+  const int S = input._image_size;
+  const int P = input._width * input._width;
+  return layer._ld == C*S and layer._in_size == C*P
+     and (layer._in_channels == C or layer.isPacked());
 }
 
 
@@ -166,8 +204,9 @@ void Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor&
   assert(output_deriv._width == _out_size);
   assert(input._width == _in_size);
   assert(backward._width  == _in_size);
-  assert(backward._height == _out_size);
+  assert(backward.totalSize() == input.totalSize());
   assert(!input._pad);
+  assert((_in_channels == 1 or _in_pixels == _in_stride) && "Linear2D: per-channel padded weights need a TensorGEMM input");
 
   cublasHandle_t handle; cublasCreate(&handle);
 
@@ -182,7 +221,7 @@ void Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor&
     input._dev_data,        _in_size,
     output_deriv._dev_data, _out_size,
     &beta,
-    _gradient,     _in_size);
+    _gradient,     _ld);
 
   beta = 0.0;
 
@@ -190,7 +229,7 @@ void Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor&
   cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
     _in_size, input._num_images, _out_size,
     &alpha,
-    _dev_data,              _in_size,
+    _dev_data,              _ld,
     output_deriv._dev_data, _out_size,
     &beta,
     backward._dev_data,     _in_size);
@@ -207,14 +246,15 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
   assert(output._num_images == input._num_images);
   assert(output._channels == 1);
   assert(output.imageSize() == PadToBoundary(_out_size, 4));   // kernel's ld_c, and cuBLAS's ldc
-  assert(_in_size == input._channels * input.imageSize());
+  assert(MatchesInputLayout(*this, input) && "Linear2D: weights don't match the input's channels/padding");
 
   if (input._channels == 1) {
     cublasHandle_t handle; cublasCreate(&handle);
     const float alpha(1.0), beta(0.0);
 
     // column-major view: X is in x N (one image per column, ld = imageSize),
-    // W is stored out x in row-major = in x out column-major, so Y = W^T X
+    // W is stored out x _ld row-major = _ld x out column-major, so Y = W^T X.
+    // k is the real feature count, so the padding at the end of each row is never read
     cublasSgemm(
       handle,
       CUBLAS_OP_T, CUBLAS_OP_N,
@@ -222,7 +262,7 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
       input._num_images,    // n: one column per image
       _in_size,             // k
       &alpha,
-      _dev_data,         _in_size,              // W^T
+      _dev_data,         _ld,                   // W^T
       input._dev_data,   input.imageSize(),     // X
       &beta,
       output._dev_data,  output.imageSize()     // Y
@@ -232,9 +272,9 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
     return output;
   }
 
-  // K runs over the padded flattened index (channel * image_size + pixel), and the weights
-  // are not padded yet, so each channel's pixel count must already be a multiple of 4
-  assert(_in_size % 8 == 0);     // whole BK tiles, no k bounds on the A load
+  // K runs over the padded flattened index (channel * image_size + pixel). The weights are
+  // padded the same way with zero columns, so the padded pixels contribute nothing
+  assert(_ld % 8 == 0);          // whole BK tiles, no k bounds on the A load
   assert(_out_size % 128 == 0);  // A loader has no row bounds check yet
   assert(input._num_images % 32 == 0);
 
@@ -247,7 +287,7 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
     input._dev_data,      // B - TensorGEMM, gathered as one image per row
     output._dev_data,     // C - one image per row
     _out_size,            // M
-    _in_size,             // K
+    _ld,                  // K (padded)
     input._num_images,    // N
     input._width,         // input_image_size
     input.imageSize(),    // input_image_size_flat
@@ -272,17 +312,20 @@ TensorGEMM Linear2D::operator()(TensorGEMM& input) {
   return output;
 }
 
+// Only the real pixels of each channel take part (m = P, not S), so the padding columns of
+// _gradient and the padded pixels of backward are never written: they keep whatever they held,
+// which is 0 for freshly allocated / ZeroGrad'ed buffers.
 void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output_deriv, TensorGEMM& backward) {
-  const int S = input.imageSize();   // padded pixels per channel
+  const int S = input.imageSize();               // padded pixels per channel
+  const int P = input._width * input._width;     // real pixels per channel
   const int N = input._num_images;
   const int C = input._channels;
   const int M = _out_size;
-  const int K = _in_size;
 
   // dY is a 1-channel TensorGEMM: row-major N x M, row stride pad4(M)
   const int ld_dy = output_deriv._image_size;
 
-  assert(K == C * S);
+  assert(MatchesInputLayout(*this, input) && "Linear2D: weights don't match the input's channels/padding");
   assert(output_deriv._num_images == N);
   assert(output_deriv._channels   == 1);
   assert(ld_dy == PadToBoundary(M, 4));
@@ -296,46 +339,25 @@ void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output_deriv, Tenso
   cublasHandle_t handle; cublasCreate(&handle);
   const float alpha = 1.0f, beta_acc = 1.0f, beta_zero = 0.0f;
 
-  if (C > 1) {
-    const long long ld_b = (long long)S * N;   // distance between channel blocks in a TensorGEMM
+  const long long ld_b = (long long)S * N;   // distance between channel blocks in a TensorGEMM
 
-    // weight gradient, per channel:  dW_cᵀ (S x M) += X_cᵀ (S x N) · dY (N x M)
-    cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-      S, M, N, &alpha,
-      input._dev_data,        S,     ld_b,   // X_cᵀ: next channel is the next stacked block
-      output_deriv._dev_data, ld_dy, 0,      // dY: shared by every channel
-      &beta_acc,
-      _gradient,              K,     S,      // dW_cᵀ: next channel is the next S-wide window of W
-      C);
+  // weight gradient, per channel:  dW_cᵀ (P x M) += X_cᵀ (P x N) · dY (N x M)
+  cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_T,
+    P, M, N, &alpha,
+    input._dev_data,        S,     ld_b,   // X_cᵀ: first P rows of each S-row block
+    output_deriv._dev_data, ld_dy, 0,      // dY: shared by every channel
+    &beta_acc,
+    _gradient,              _ld,   S,      // dW_cᵀ: next channel is the next S-wide window of W
+    C);
 
-    // pass backwards, per channel:  dX_cᵀ (S x N) = W_cᵀ (S x M) · dYᵀ (M x N)
-    cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_N,
-      S, N, M, &alpha,
-      _dev_data,              K,     S,      // W_cᵀ: next S-wide window of W
-      output_deriv._dev_data, ld_dy, 0,      // dYᵀ: shared
-      &beta_zero,
-      backward._dev_data,     S,     ld_b,   // dX_cᵀ: next channel is the next stacked block
-      C);
-  }
-  else {
-    // one channel: X and dX are plain row-major N x K matrices (S == K)
-
-    // weight gradient:  dWᵀ (K x M) += Xᵀ (K x N) · dY (N x M)
-    cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_T,
-      K, M, N, &alpha,
-      input._dev_data,        K,
-      output_deriv._dev_data, ld_dy,
-      &beta_acc,
-      _gradient,              K);
-
-    // pass backwards:  dXᵀ (K x N) = Wᵀ (K x M) · dYᵀ (M x N)
-    cublasSgemm(handle, CUBLAS_OP_N, CUBLAS_OP_N,
-      K, N, M, &alpha,
-      _dev_data,              K,
-      output_deriv._dev_data, ld_dy,
-      &beta_zero,
-      backward._dev_data,     K);
-  }
+  // pass backwards, per channel:  dX_cᵀ (P x N) = W_cᵀ (P x M) · dYᵀ (M x N)
+  cublasSgemmStridedBatched(handle, CUBLAS_OP_N, CUBLAS_OP_N,
+    P, N, M, &alpha,
+    _dev_data,              _ld,   S,      // W_cᵀ: next S-wide window of W
+    output_deriv._dev_data, ld_dy, 0,      // dYᵀ: shared
+    &beta_zero,
+    backward._dev_data,     S,     ld_b,   // dX_cᵀ: next channel is the next block
+    C);
 
   cublasDestroy(handle);
 }

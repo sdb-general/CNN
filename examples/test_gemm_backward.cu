@@ -34,15 +34,18 @@ const int mid_channels = 128; // layer 1 out == layer 2 in
 const int out_channels = 128;
 const int batch_size   = 32;
 const int stride1 = 1, padding1 = 2;   // 76 -> 76
-const int stride2 = 2, padding2 = 2;   // 76 -> 38 (even, so 38^2 needs no float4 padding)
+const int stride2 = 2, padding2 = 1;   // 76 -> 37, so 37^2 = 1369 pixels pad to 1372 in the TensorGEMM
 
 constexpr int ConvWidth(int w, int s, int p) { return 1 + (w + 2*p - filter_size) / s; }
 
 const int conv1_width = ConvWidth(tensor_size, stride1, padding1);
 const int conv2_width = ConvWidth(conv1_width, stride2, padding2);
 
+constexpr int Pad4(int n) { return (n + 3) / 4 * 4; }
+
 // linear layer: flattened conv2 output -> a square 1-channel "image" (TensorGEMM is square-only)
-const int linear_in    = out_channels * conv2_width * conv2_width;   // 128 * 1444 = 184832
+const int linear_in        = out_channels * conv2_width * conv2_width;         // real:   128 * 1369 = 175232
+const int linear_in_padded = out_channels * Pad4(conv2_width * conv2_width);   // padded: 128 * 1372 = 175616
 const int output_width = 16;
 const int linear_out   = output_width * output_width;                // 256
 
@@ -130,6 +133,30 @@ bool PaddingIsZero(const char* label, TensorGEMM& gemm) {
   return bad == 0;
 }
 
+// gemm_layer's gradient is out x _ld (per-channel padded), ref_layer's is out x _in_size, packed.
+// Also checks that every padding column of the GEMM gradient is exactly zero.
+bool CompareLinearGradient(const char* label, const Linear2D& gemm_layer, const Linear2D& ref_layer) {
+  assert(ref_layer.isPacked());
+  const int C = gemm_layer._in_channels, P = gemm_layer._in_pixels, S = gemm_layer._in_stride;
+
+  std::vector<float> g = ToHost(gemm_layer._gradient, gemm_layer.totalSizePadded());
+  std::vector<float> r = ToHost(ref_layer._gradient,  ref_layer.totalSize());
+
+  std::vector<float> g_real(r.size());
+  bool padding_zero = true;
+  for (int m=0; m<gemm_layer._out_size; m++)
+    for (int c=0; c<C; c++)
+      for (int p=0; p<S; p++) {
+        const float v = g[ (size_t)m*gemm_layer._ld + c*S + p ];
+        if (p < P) g_real[ (size_t)m*gemm_layer._in_size + c*P + p ] = v;
+        else padding_zero &= (v == 0.0f);
+      }
+
+  bool match = CompareValues(label, g_real.data(), r.data(), r.size());
+  if (!padding_zero) std::cout << label << ": FAIL  (non-zero values in the padding)\n";
+  return match and padding_zero;
+}
+
 // gemm_grad is M x _K (padded), ref_grad is out x (in * size^2), packed.
 // Also checks that every padded row/col of the GEMM gradient is exactly zero.
 bool CompareGradient(const char* label, Convolution2DGEMM& conv, float* gemm_grad, Tensor& ref_grad) {
@@ -162,10 +189,10 @@ int main() {
   static_assert(batch_size % 32 == 0, "TensorGEMM requires this");
   static_assert(filter_size * filter_size <= 32, "reference gradient kernel runs 32 threads");
 
-  // the linear GEMM path walks the padded K (channel * imageSize + pixel) and its weights
-  // are not padded, so K only matches the reference linear layer if no pixel padding exists
-  static_assert((conv2_width * conv2_width) % 4 == 0, "conv2 output images must need no float4 padding");
-  static_assert(linear_in  % 8   == 0, "multi-channel linear kernel needs whole BK tiles");
+  // the linear GEMM kernel walks the padded K (channel * imageSize + pixel)
+  static_assert((conv2_width * conv2_width) % 4 != 0, "this test is meant to exercise per-channel weight padding");
+  static_assert(linear_in % 4 == 0, "the reference layer must be packed to convert from it");
+  static_assert(linear_in_padded % 8 == 0, "multi-channel linear kernel needs whole BK tiles");
   static_assert(linear_out % 128 == 0, "multi-channel linear kernel's A loader has no row bounds check yet");
   static_assert(linear_out % 4   == 0, "linear output TensorGEMM must need no padding");
 
@@ -181,9 +208,13 @@ int main() {
   conv1_gemm.ConvertFromConvolution2D(conv1);
   conv2_gemm.ConvertFromConvolution2D(conv2);
 
-  // one linear layer, shared by both paths. no relu, no bias
+  // linear layers, no relu, no bias. The reference one is packed (out x 175232), the GEMM one
+  // has a zero column after every channel's 1369 pixels (out x 175616), same real weights
   Linear2D linear(linear_in, linear_out, false);
   linear.RandomFill();
+  Linear2D linear_gemm(out_channels, conv2_width, linear_out, false);
+  linear_gemm.ConvertFromLinear2D(linear);
+  assert(linear_gemm.totalSizePadded() == (size_t)linear_in_padded * linear_out);
 
   // ---- random input and target, generated once and shared ----
   TensorGEMM input_gemm(batch_size, tensor_size, in_channels);
@@ -200,7 +231,7 @@ int main() {
   // ---- forward ----
   TensorGEMM out1_gemm = conv1_gemm(input_gemm);
   TensorGEMM out2_gemm = conv2_gemm(out1_gemm);
-  TensorGEMM y_gemm    = linear(out2_gemm);        // 128 channels -> LinearGEMM kernel
+  TensorGEMM y_gemm    = linear_gemm(out2_gemm);   // 128 channels -> LinearGEMM kernel
 
   Tensor out1 = conv1(input);
   Tensor out2 = conv2(out1);
@@ -211,18 +242,15 @@ int main() {
   TensorGEMM dy_gemm = MSELossDeriv(y_gemm, target_gemm);
   Tensor     dy      = MSELossDeriv(y,      target);
 
-  // ---- backward through the linear layer. Gradients accumulate, so zero between paths ----
-  linear.ZeroGrad();
+  // ---- backward through the linear layer. Gradients accumulate, so start from zero ----
+  linear_gemm.ZeroGrad();
   TensorGEMM dY2_gemm(batch_size, conv2_width, out_channels);   // shaped like out2_gemm
-  linear.Backward(out2_gemm, dy_gemm, dY2_gemm);                // 128 channels -> strided batched
-  cudaDeviceSynchronize();
-  std::vector<float> linear_grad_gemm = ToHost(linear._gradient, linear.totalSize());
+  linear_gemm.Backward(out2_gemm, dy_gemm, dY2_gemm);           // 128 channels -> strided batched
 
   linear.ZeroGrad();
   Tensor dY2(batch_size, linear_in, 1, 1, true, false);
   linear.Backward(out2, dy, dY2);
   cudaDeviceSynchronize();
-  std::vector<float> linear_grad_ref = ToHost(linear._gradient, linear.totalSize());
 
   // back to image shape for the conv layers
   out2.Resize(conv2_width, conv2_width, out_channels);
@@ -256,7 +284,7 @@ int main() {
   match &= CompareTensors ("forward linear",           y_gemm,    y);
   match &= CompareTensors ("loss derivative",          dy_gemm,   dy);
   match &= PaddingIsZero  ("loss derivative padding",  dy_gemm);
-  match &= CompareValues  ("gradient linear",          linear_grad_gemm.data(), linear_grad_ref.data(), linear_grad_ref.size());
+  match &= CompareLinearGradient("gradient linear",    linear_gemm, linear);
   match &= CompareTensors ("linear passback",          dY2_gemm,  dY2);
   match &= PaddingIsZero  ("linear passback padding",  dY2_gemm);
   match &= CompareGradient("gradient layer 2",         conv2_gemm, grad2_gemm, grad2);
@@ -268,6 +296,7 @@ int main() {
   conv1_gemm.Clear();
   conv2_gemm.Clear();
   linear.Clear();
+  linear_gemm.Clear();
   input_gemm.Clear();
   input.Clear();
   target_gemm.Clear();
