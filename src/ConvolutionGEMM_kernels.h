@@ -373,7 +373,7 @@ __global__ __launch_bounds__((BM/TM) * (BN/TN)) void Convolution2DGEMMGradient(
     __syncthreads();
 
     AccumulateTile<BM, BN>(threadResults, As, Bs, output_row_group, output_col_group);
-    // wait for everyone to finish reading before the next step overwrites As and Bs
+
     __syncthreads();
   }
 

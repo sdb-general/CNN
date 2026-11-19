@@ -18,11 +18,8 @@ inline int __host__ __device__ PadToBoundary(size_t array_size, int pad_size=32)
   return (array_size%pad_size == 0) ? array_size : array_size + (pad_size-array_size%pad_size);
 }
 
-// todo put the RandomFill in the Utils namespace
-
 #define cudaErrorCheck(ans) { checkCudaError((ans), __FILE__, __LINE__); }
 
-// TODO: define a macro for debug, make this function a nullopt if it's not defined
 inline void checkCudaError( cudaError_t err, const char* file, int line) {
   #ifdef Debug
   if ( err != cudaSuccess ) {

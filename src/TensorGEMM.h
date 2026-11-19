@@ -51,7 +51,7 @@ struct TensorGEMM
   void CopyToDevice();
   void RandomFill();
 
-  inline size_t totalSize() { 
+  inline size_t totalSize() const { 
     return _image_size * PadToBoundary(_channels, 128) * _num_images;
   }
 

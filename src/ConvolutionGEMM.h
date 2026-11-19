@@ -3,8 +3,7 @@
 #include "Utils.h"
 #include <cassert>
 
-// forward declaration - I think we might have to include the entire header
-// here actually...
+// forward declarations
 struct TensorGEMM;
 struct Tensor;
 struct Convolution2D;
