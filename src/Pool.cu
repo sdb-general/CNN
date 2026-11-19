@@ -31,76 +31,61 @@ MaxPool2D(Tensor input, Tensor output) {
   }
 }
 
-// This one does not work for overlapping windows, since the losses
-// get overwritten incorrectly
-// overload, cache the argmaxes. Only should be used for training
+// Training forward pass. As well as the max, record for every output pixel
+// the index (within its input channel) of the input pixel that won the
+// window. The index is stored as a float in an output-shaped Tensor; this is
+// exact because channel sizes are far below 2^24 (asserted on the host).
+//
+// Keeping one index per *output* pixel (rather than a 0/1 mask over the
+// input) preserves which window each winner belongs to, which is what makes
+// overlapping windows work in the backward pass.
 __global__ void
-MaxPool2D(Tensor input, Tensor output, Tensor argmaxes) {
+MaxPool2D(Tensor input, Tensor output, Tensor argmaxes, int size, int stride) {
   // x block for each image
-  // y blocks for each channel
-  /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
-  /*int bid_y = blockIdx.y;*/ int tid_y = threadIdx.y;
+  // y block for each channel
+  const float* src = input.channelStart(blockIdx.x, blockIdx.y);
+  float*       dst = output.channelStart(blockIdx.x, blockIdx.y);
+  float*       arg = argmaxes.channelStart(blockIdx.x, blockIdx.y);
 
-  // start of each channel
-  float* channel_start_src = input.channelStart(blockIdx.x, blockIdx.y);
-  float* channel_start_dst = output.channelStart(blockIdx.x, blockIdx.y);
-  float* argmax_ptr        = argmaxes.channelStart(blockIdx.x, blockIdx.y);
+  for (int i = threadIdx.x; i < output._width * output._height; i += blockDim.x) {
+    const int out_y = i / output._width;
+    const int out_x = i % output._width;
 
-  // proceed as before
-  if ( tid_x < output._width && tid_y < output._height ) {
-    float lMax = -9e99;
-    int in_x_out{0}, in_y_out{0};
+    // index of the top-left of this output pixel's window
+    const int start = stride * out_y * input._width + stride * out_x;
 
-    for (int i=0; i<2; i++) {
-      for (int j=0; j<2; j++) {
-        // stride is baked in here with the *2 factor
-        int in_x = tid_x*2 + j;
-        int in_y = tid_y*2 + i;
-
-        // this is actually always true. But it's good to keep
-        // it for when we need to pad later
-        bool valid = (in_x < input._width and in_y < input._height);
-        float val  = valid ? channel_start_src[ in_y * input._width + in_x ] : 0.0f;
-        if ( val>lMax ) {
-          lMax     = max( lMax, val );
-          in_x_out = in_x;
-          in_y_out = in_y;
+    float m   = src[start];
+    int   idx = start;
+    for (int dy = 0; dy < size; dy++) {
+      for (int dx = 0; dx < size; dx++) {
+        const int j = start + dy * input._width + dx;
+        // strict > so that on ties the first (top-left-most) pixel wins
+        if (src[j] > m) {
+          m   = src[j];
+          idx = j;
         }
       }
     }
 
-    channel_start_dst[tid_y*output._width + tid_x] = lMax;
-    argmax_ptr[in_y_out*input._width+in_x_out] = 1.0;
+    dst[i] = m;
+    arg[i] = static_cast<float>(idx);
   }
 }
 
-// This one does not work for overlapping windows, since the losses
-// get overwritten incorrectly
+// Backward pass. Each output pixel sends its loss to the single input pixel
+// that won its window. Windows overlap, so an input pixel can win (and hence
+// receive loss from) up to 4 windows: accumulate with atomicAdd.
+// pass_back must be zeroed before launch.
 __global__ void
-MaxPool2DLoss(Tensor original_input, Tensor output_losses, Tensor pass_back, Tensor argmaxes) {
+MaxPool2DLoss(Tensor output_losses, Tensor argmaxes, Tensor pass_back) {
   // x block for each image
-  // y blocks for each channel
-  /*int bid_x = blockIdx.x;*/ int tid_x = threadIdx.x;
-  /*int bid_y = blockIdx.y;*/ int tid_y = threadIdx.y;
+  // y block for each channel
+  const float* loss = output_losses.channelStart(blockIdx.x, blockIdx.y);
+  const float* arg  = argmaxes.channelStart(blockIdx.x, blockIdx.y);
+  float*       dst  = pass_back.channelStart(blockIdx.x, blockIdx.y);
 
-  // start of each channel
-  float* original_input_ptr = original_input.channelStart(blockIdx.x, blockIdx.y);
-  float* output_losses_ptr  = output_losses.channelStart(blockIdx.x, blockIdx.y);
-  float* pass_back_ptr      = pass_back.channelStart(blockIdx.x, blockIdx.y);
-  float* argmax_ptr         = argmaxes.channelStart(blockIdx.x, blockIdx.y);
-
-  if ( tid_x < output_losses._width && tid_y < output_losses._height ) {
-    for (int i=0; i<2; i++) {
-      for (int j=0; j<2; j++) {
-        int in_x = tid_x*2 + j;
-        int in_y = tid_y*2 + i;
-
-        // note we load 1 value from the output_losses ptr, and 4 from argmax pointer
-        pass_back_ptr[ in_y*pass_back._width + in_x ] = argmax_ptr[in_y*pass_back._width + in_x] * output_losses_ptr[tid_y*output_losses._width + tid_x];
-      }
-    }
-
-  }
+  for (int i = threadIdx.x; i < output_losses._width * output_losses._height; i += blockDim.x)
+    atomicAdd(&dst[static_cast<int>(arg[i])], loss[i]);
 }
 
 // Aim is to write 4*4 pixels to the output
@@ -206,32 +191,48 @@ Tensor MaxPool2D(Tensor& input) {
 
 Tensor MaxPool2D(Tensor& input, Tensor& argmaxes) {
   assert(input._width == input._height);
+  assert(input._width >= kPoolSize);
+  // the kernels index rows with _width, not _width_padding
   assert(!input._pad);
 
-  const int stride = 2;
-  const int size   = 2;
-  int out_width  = 1 + ( input._width  - ( size-1 ) - 1 ) / stride;
-  int out_height = 1 + ( input._height - ( size-1 ) - 1 ) / stride;
+  const int out_width  = MaxPool2DOutSize(input._width);
+  const int out_height = MaxPool2DOutSize(input._height);
 
-  Tensor output(input._num_images, out_width, out_height, input._channels, true, input._pad);
+  // one argmax per output pixel
+  assert(!argmaxes._pad);
+  assert(argmaxes._num_images == input._num_images);
+  assert(argmaxes._channels   == input._channels);
+  assert(argmaxes._width == out_width && argmaxes._height == out_height);
+  // indices are stored as floats, which are exact up to 2^24
+  assert(input._width * input._height < (1 << 24));
+
+  Tensor output(input._num_images, out_width, out_height, input._channels, true, false);
 
   // launch 1 x block per image, 1 y block per channel
   dim3 blocks(input._num_images, input._channels, 1);
-  // hardcoding knowledge that the input is smaller than this
-  dim3 threads(16,16,1);
-  Kernels::MaxPool2D<<<blocks, threads>>>(input, output, argmaxes);
+  dim3 threads(256,1,1);
+  Kernels::MaxPool2D<<<blocks, threads>>>(input, output, argmaxes, kPoolSize, kPoolStride);
 
   cudaDeviceSynchronize();
   return output;
 }
 
 Tensor MaxPool2DLoss(Tensor& input, Tensor& out_loss, Tensor& argmaxes) {
-  Tensor passback = input.Like();
+  assert(!input._pad && !out_loss._pad && !argmaxes._pad);
+  assert(out_loss._num_images == input._num_images && out_loss._channels == input._channels);
+  assert(out_loss._width  == MaxPool2DOutSize(input._width));
+  assert(out_loss._height == MaxPool2DOutSize(input._height));
+  assert(argmaxes._num_images == out_loss._num_images && argmaxes._channels == out_loss._channels);
+  assert(argmaxes._width == out_loss._width && argmaxes._height == out_loss._height);
 
-  // call the kernel
+  // the kernel accumulates into passback, so it must start at zero
+  Tensor passback = input.Like();
+  cudaMemset(passback._dev_data, 0, passback.totalSize() * sizeof(float));
+
+  // launch 1 x block per image, 1 y block per channel
   dim3 blocks(input._num_images, input._channels, 1);
-  dim3 threads(32,32,1);
-  Kernels::MaxPool2DLoss<<<blocks, threads>>>( input, out_loss, passback, argmaxes );
+  dim3 threads(256,1,1);
+  Kernels::MaxPool2DLoss<<<blocks, threads>>>(out_loss, argmaxes, passback);
   cudaDeviceSynchronize();
 
   return passback;

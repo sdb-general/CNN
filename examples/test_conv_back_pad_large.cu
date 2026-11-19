@@ -18,20 +18,21 @@ int main () {
   input.RandomFill();
 
   // "desired" output
-  Tensor y(64,3,3,16, true, false);
+  // 32 -> conv1 -> 32 -> pool -> 15 -> conv2 -> 5 -> pool -> 2
+  Tensor y(64,2,2,16, true, false);
   y.RandomFill();
 
   // Now convolute
   Tensor out1    = k1(input);
-  Tensor argmax1 = out1.Like();
+  // argmaxes are output-shaped: one index per pooled pixel
+  Tensor argmax1(out1._num_images, MaxPool2DOutSize(out1._width), MaxPool2DOutSize(out1._height), out1._channels, true, false);
   Tensor out2     = MaxPool2D(out1, argmax1);
   Tensor out3     = k2(out2);
-  Tensor argmax3 = out3.Like();
+  Tensor argmax3(out3._num_images, MaxPool2DOutSize(out3._width), MaxPool2DOutSize(out3._height), out3._channels, true, false);
   Tensor out4     = MaxPool2D(out3, argmax3);
 
   // calculate loss
   Tensor loss_tensor1 = MSELossDeriv(out4, y);
-  std::cerr << "\n\tWarning: this doesn't work. And the compute sanitizer complains even though it\n\tuses 32*16 blocks and 32*32 threads, with 20 regs per thread\n\n";
   Tensor loss_tensor2 = MaxPool2DLoss(out3, loss_tensor1, argmax3);
   ReLULoss(out3, loss_tensor2);
   Tensor loss_tensor3 = k2.Backward(out2, loss_tensor2, k2_grad);
