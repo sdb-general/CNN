@@ -27,6 +27,15 @@ Tensor MaxPool2D(Tensor& input, Tensor& argmax);
 // Don't cache the argmaxes, but just pass on to the next layer
 void MaxPool2D(TensorGEMM& input, TensorGEMM& output);
 
+// Training overload. argmax must be a TensorGEMM shaped like output. For
+// every output pixel it stores the index (within its input image) of the
+// input pixel that won that pixel's window, or -1 for padded pixels.
+void MaxPool2D(TensorGEMM& input, TensorGEMM& output, TensorGEMM& argmax);
+
 // Backward pass. input is the original forward input (used for its shape);
 // out_loss and argmaxes are output-shaped.
 Tensor MaxPool2DLoss(Tensor& input, Tensor& out_loss, Tensor& argmaxes);
+
+// Backward pass. dY and argmax are shaped like the forward output; dX is
+// shaped like the forward input and is overwritten.
+void MaxPool2DLoss(TensorGEMM& dY, TensorGEMM& argmax, TensorGEMM& dX);

@@ -91,8 +91,15 @@ MaxPool2DLoss(Tensor output_losses, Tensor argmaxes, Tensor pass_back) {
 // Aim is to write 4*4 pixels to the output
 // Launch with 8 warps
 // Beware: hardcoded stride of 2 and pool size of 3
+//
+// StoreArgmax = true is the training version: as well as the max, it writes
+// the index (within its input image) of the input pixel that won each window
+// into argmax, which has exactly the same layout as out. Padded output pixels
+// get an index of -1 so the backward pass knows to skip them.
+// StoreArgmax = false is inference only, and argmax may be nullptr.
+template <bool StoreArgmax>
 __global__ void
-MaxPool2DGEMM(const float* __restrict__ in, float* __restrict__ out,
+MaxPool2DGEMM(const float* __restrict__ in, float* __restrict__ out, float* __restrict__ argmax,
   int in_w, int image_size_in,
   int out_w, int image_size_out, int num_images) {
   const int tile_size = 4; // we want to write 4*4 pixels to the output
@@ -146,23 +153,78 @@ MaxPool2DGEMM(const float* __restrict__ in, float* __restrict__ out,
     // start of current channel in current image
     const float* src = in + (out_row + r) * ld_in + image * image_size_in;
     float results[tile_size]; // array to store the results for one row
+    float indices[tile_size]; // ditto the argmaxes (only used if StoreArgmax)
     for (int c=0; c<tile_size; c++) {
-      float m = src[offset[c]];
+      float m   = src[offset[c]];
+      int   idx = offset[c];
 
-      for (int dy=0; dy<3; dy++)
-        for (int dx=0; dx<3; dx++)
-          m = max(m, src[offset[c] + dy * in_w + dx]);
+      for (int dy=0; dy<3; dy++) {
+        for (int dx=0; dx<3; dx++) {
+          const int j = offset[c] + dy * in_w + dx;
+          // strict > so that on ties the first (top-left-most) pixel wins
+          if (src[j] > m) {
+            m   = src[j];
+            idx = j;
+          }
+        }
+      }
 
       // store result
       results[c] = valid[c] ? m : 0.0f;
-      
+      indices[c] = valid[c] ? static_cast<float>(idx) : -1.0f;
     }
 
     // before we move onto next output row, write out results
     // ld_out is the length of a row in the output tensor, i.e.
-    // all of the images of one channel. 
-    *reinterpret_cast<float4*>( out + (out_row + r) * ld_out + out_col) =
+    // all of the images of one channel.
+    const int o = (out_row + r) * ld_out + out_col;
+    *reinterpret_cast<float4*>( out + o ) =
       make_float4(results[0], results[1], results[2], results[3]);
+
+    // argmax has the same layout as out, so it goes at the same place
+    if (StoreArgmax)
+      *reinterpret_cast<float4*>( argmax + o ) =
+        make_float4(indices[0], indices[1], indices[2], indices[3]);
+  }
+}
+
+// Backward pass for MaxPool2DGEMM. Each thread handles the same 4*4 output
+// tile as the forward kernel (4 channel rows * 4 pixel cols), and sends each
+// output loss to the input pixel that won its window. Windows overlap, so an
+// input pixel can receive loss from up to 4 windows: accumulate with
+// atomicAdd. The scatter stays within one channel row of one image.
+// dX must be zeroed before launch.
+__global__ void
+MaxPool2DLossGEMM(const float* __restrict__ dY, const float* __restrict__ argmax, float* __restrict__ dX,
+  int image_size_in, int image_size_out, int num_images, int channels) {
+  const int tile_size = 4;
+
+  // distance between channels (rows) in the input/output tensors
+  const int ld_in  = image_size_in  * num_images;
+  const int ld_out = image_size_out * num_images;
+
+  // same tile geometry as the forward pass
+  const int out_col = ( blockIdx.x * blockDim.x + threadIdx.x ) * tile_size;
+  const int out_row = ( blockIdx.y * blockDim.y + threadIdx.y ) * tile_size;
+  const int image   = out_col / image_size_out;
+
+  for (int r=0; r<tile_size; r++) {
+    // the grid covers channels padded to 32: skip the padded rows so that
+    // dX's padding stays zero whatever is in dY's padding
+    if (out_row + r >= channels) return;
+
+    const int o = (out_row + r) * ld_out + out_col;
+    const float4 loss = *reinterpret_cast<const float4*>( dY     + o );
+    const float4 idx  = *reinterpret_cast<const float4*>( argmax + o );
+
+    // start of current channel in current image of dX
+    float* dst = dX + (out_row + r) * ld_in + image * image_size_in;
+
+    // padded output pixels have index -1
+    if (idx.x >= 0.0f) atomicAdd(dst + static_cast<int>(idx.x), loss.x);
+    if (idx.y >= 0.0f) atomicAdd(dst + static_cast<int>(idx.y), loss.y);
+    if (idx.z >= 0.0f) atomicAdd(dst + static_cast<int>(idx.z), loss.z);
+    if (idx.w >= 0.0f) atomicAdd(dst + static_cast<int>(idx.w), loss.w);
   }
 }
 
@@ -239,12 +301,15 @@ Tensor MaxPool2DLoss(Tensor& input, Tensor& out_loss, Tensor& argmaxes) {
 }
 
 
-// we only need it to be stride 2 and size 3
-void MaxPool2D(TensorGEMM& input, TensorGEMM& output) {
+namespace {
+
+// Shape checks shared by the TensorGEMM forward and backward passes.
+// We only need it to be stride 2 and size 3
+void AssertPoolShapesGEMM(const TensorGEMM& input, const TensorGEMM& output) {
   const int size   = 3;
   const int stride = 2;
 
-  // Buffers exist and are separate (the kernel will use __restrict__)
+  // Buffers exist and are separate (the kernels use __restrict__)
   assert(input._dev_data && output._dev_data);
   assert(input._dev_data != output._dev_data);
 
@@ -258,27 +323,89 @@ void MaxPool2D(TensorGEMM& input, TensorGEMM& output) {
 
   // Output is a whole number of 128-column tiles
   assert((output._image_size * output._num_images) % 128 == 0);
+}
 
-  // each thread writes 4*4 pixels to the output. we launch with
-  // 32,8,1 as is my style.
-  // the width of the tensor is output._image_size * output._num_images,
-  // and since each x thread is writing 128 images back, we divide by 128 (32*4=128)
-  //
-  // The height of the tensor is the number of channels, and this time
-  // each of the y threads are writing 8*4 = 32 threads
-  dim3 blocks(output._image_size * output._num_images / 128,
+// each thread writes 4*4 pixels to the output. we launch with
+// 32,8,1 as is my style.
+// the width of the tensor is output._image_size * output._num_images,
+// and since each x thread is writing 128 images back, we divide by 128 (32*4=128)
+//
+// The height of the tensor is the number of channels, and this time
+// each of the y threads are writing 8*4 = 32 threads
+dim3 PoolBlocksGEMM(const TensorGEMM& output) {
+  return dim3(output._image_size * output._num_images / 128,
     PadToBoundary(output._channels,32)/32,
     1
   );
+}
+
+} // namespace
+
+void MaxPool2D(TensorGEMM& input, TensorGEMM& output) {
+  AssertPoolShapesGEMM(input, output);
+
+  dim3 blocks = PoolBlocksGEMM(output);
   dim3 threads(32,8,1);
-  Kernels::MaxPool2DGEMM<<<blocks, threads>>>(
+  Kernels::MaxPool2DGEMM<false><<<blocks, threads>>>(
     input._dev_data,    // in
     output._dev_data,   // out
+    nullptr,            // argmax (not stored)
     input._width,       // in_w
     input._image_size,  // image_size_in
     output._width,      // out_w
     output._image_size, // image_size_out
     input._num_images   // num_images
+  );
+  cudaDeviceSynchronize();
+}
+
+void MaxPool2D(TensorGEMM& input, TensorGEMM& output, TensorGEMM& argmax) {
+  AssertPoolShapesGEMM(input, output);
+
+  // argmax is laid out exactly like output
+  assert(argmax._dev_data);
+  assert(argmax._dev_data != input._dev_data && argmax._dev_data != output._dev_data);
+  assert(argmax._num_images == output._num_images);
+  assert(argmax._channels   == output._channels);
+  assert(argmax._width      == output._width);
+
+  dim3 blocks = PoolBlocksGEMM(output);
+  dim3 threads(32,8,1);
+  Kernels::MaxPool2DGEMM<true><<<blocks, threads>>>(
+    input._dev_data,    // in
+    output._dev_data,   // out
+    argmax._dev_data,   // argmax
+    input._width,       // in_w
+    input._image_size,  // image_size_in
+    output._width,      // out_w
+    output._image_size, // image_size_out
+    input._num_images   // num_images
+  );
+  cudaDeviceSynchronize();
+}
+
+void MaxPool2DLoss(TensorGEMM& dY, TensorGEMM& argmax, TensorGEMM& dX) {
+  // dX is shaped like the forward input, dY and argmax like the forward output
+  AssertPoolShapesGEMM(dX, dY);
+  assert(argmax._dev_data);
+  assert(argmax._dev_data != dX._dev_data && argmax._dev_data != dY._dev_data);
+  assert(argmax._num_images == dY._num_images);
+  assert(argmax._channels   == dY._channels);
+  assert(argmax._width      == dY._width);
+
+  // the kernel accumulates into dX, so it must start at zero
+  cudaMemset(dX._dev_data, 0, dX.totalSize() * sizeof(float));
+
+  dim3 blocks = PoolBlocksGEMM(dY);
+  dim3 threads(32,8,1);
+  Kernels::MaxPool2DLossGEMM<<<blocks, threads>>>(
+    dY._dev_data,       // dY
+    argmax._dev_data,   // argmax
+    dX._dev_data,       // dX
+    dX._image_size,     // image_size_in
+    dY._image_size,     // image_size_out
+    dY._num_images,     // num_images
+    dY._channels        // channels
   );
   cudaDeviceSynchronize();
 }
