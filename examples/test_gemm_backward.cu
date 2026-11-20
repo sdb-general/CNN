@@ -2,6 +2,7 @@
 #include "ConvolutionGEMM.h"
 #include "Linear.h"
 #include "Loss.h"
+#include "Pool.h"
 #include "Tensor.h"
 #include "TensorGEMM.h"
 
@@ -12,40 +13,46 @@
 #include <vector>
 
 /*
-  Backward test: two convolutions, then one linear layer, then MSE loss. No relu, no pooling.
+  Backward test: two convolutions, a max pool, then one linear layer, then MSE loss. No relu.
 
-    x -> conv1 -> conv2 -> linear -> y -> MSE vs random target
+    x -> conv1 -> conv2 -> pool -> linear -> y -> MSE vs random target
 
   Both paths start from the same random input and target and use the same weights. The loss
   gradient is pushed back through the linear layer on each path, giving the linear weight
-  gradient and the passback into conv2 (dY2). Each path then feeds its own dY2 into conv2's
-  weight gradient, so the conv2 comparison now also carries the small float differences from
-  the linear passback.
+  gradient and the passback into the pool (dP). Each path then pushes its own dP back through
+  its pool to get the passback into conv2 (dY2), and feeds that into conv2's weight gradient,
+  so the conv2 comparison also carries the small float differences from the linear passback.
+
+  The reference pool is fed the GEMM conv2 output (converted), not the reference conv2 output.
+  Otherwise a near-tie in a pool window could be decided differently by float rounding on the
+  two paths, sending the gradient to a different pixel and failing for reasons that have
+  nothing to do with the pool kernels. With identical inputs the argmaxes must match exactly.
 
   Layer 1's output gradient is still the reference passback from layer 2 (the GEMM path has no
   conv dX kernel yet), converted into a TensorGEMM, so the conv1 dW comparison sees identical
   inputs on both sides.
 */
 
-const int tensor_size  = 76;
+const int tensor_size  = 80;
 const int filter_size  = 5;   // the reference gradient kernel launches 32 threads, so size^2 <= 32
 const int in_channels  = 6;   // 6*5*5 = 150 taps -> padded to 152, exercises the partial last block in N
 const int mid_channels = 128; // layer 1 out == layer 2 in
 const int out_channels = 128;
 const int batch_size   = 32;
-const int stride1 = 1, padding1 = 2;   // 76 -> 76
-const int stride2 = 2, padding2 = 1;   // 76 -> 37, so 37^2 = 1369 pixels pad to 1372 in the TensorGEMM
+const int stride1 = 1, padding1 = 2;   // 80 -> 80
+const int stride2 = 2, padding2 = 1;   // 80 -> 39, so 39^2 = 1521 pixels pad to 1524 in the TensorGEMM
 
 constexpr int ConvWidth(int w, int s, int p) { return 1 + (w + 2*p - filter_size) / s; }
 
 const int conv1_width = ConvWidth(tensor_size, stride1, padding1);
 const int conv2_width = ConvWidth(conv1_width, stride2, padding2);
+const int pool_width  = MaxPool2DOutSize(conv2_width);   // size 3 stride 2: 39 -> 19
 
 constexpr int Pad4(int n) { return (n + 3) / 4 * 4; }
 
-// linear layer: flattened conv2 output -> a square 1-channel "image" (TensorGEMM is square-only)
-const int linear_in        = out_channels * conv2_width * conv2_width;         // real:   128 * 1369 = 175232
-const int linear_in_padded = out_channels * Pad4(conv2_width * conv2_width);   // padded: 128 * 1372 = 175616
+// linear layer: flattened pool output -> a square 1-channel "image" (TensorGEMM is square-only)
+const int linear_in        = out_channels * pool_width * pool_width;         // real:   128 * 361 = 46208
+const int linear_in_padded = out_channels * Pad4(pool_width * pool_width);   // padded: 128 * 364 = 46592
 const int output_width = 16;
 const int linear_out   = output_width * output_width;                // 256
 
@@ -190,7 +197,7 @@ int main() {
   static_assert(filter_size * filter_size <= 32, "reference gradient kernel runs 32 threads");
 
   // the linear GEMM kernel walks the padded K (channel * imageSize + pixel)
-  static_assert((conv2_width * conv2_width) % 4 != 0, "this test is meant to exercise per-channel weight padding");
+  static_assert((pool_width * pool_width) % 4 != 0, "this test is meant to exercise per-channel weight padding");
   static_assert(linear_in % 4 == 0, "the reference layer must be packed to convert from it");
   static_assert(linear_in_padded % 8 == 0, "multi-channel linear kernel needs whole BK tiles");
   static_assert(linear_out % 128 == 0, "multi-channel linear kernel's A loader has no row bounds check yet");
@@ -208,11 +215,11 @@ int main() {
   conv1_gemm.ConvertFromConvolution2D(conv1);
   conv2_gemm.ConvertFromConvolution2D(conv2);
 
-  // linear layers, no relu, no bias. The reference one is packed (out x 175232), the GEMM one
-  // has a zero column after every channel's 1369 pixels (out x 175616), same real weights
+  // linear layers, no relu, no bias. The reference one is packed (out x 46208), the GEMM one
+  // has a zero column after every channel's 361 pixels (out x 46592), same real weights
   Linear2D linear(linear_in, linear_out, false);
   linear.RandomFill();
-  Linear2D linear_gemm(out_channels, conv2_width, linear_out, false);
+  Linear2D linear_gemm(out_channels, pool_width, linear_out, false);
   linear_gemm.ConvertFromLinear2D(linear);
   assert(linear_gemm.totalSizePadded() == (size_t)linear_in_padded * linear_out);
 
@@ -231,12 +238,19 @@ int main() {
   // ---- forward ----
   TensorGEMM out1_gemm = conv1_gemm(input_gemm);
   TensorGEMM out2_gemm = conv2_gemm(out1_gemm);
-  TensorGEMM y_gemm    = linear_gemm(out2_gemm);   // 128 channels -> LinearGEMM kernel
+  TensorGEMM pool_gemm  (batch_size, pool_width, out_channels);
+  TensorGEMM argmax_gemm(batch_size, pool_width, out_channels);   // laid out like pool_gemm
+  MaxPool2D(out2_gemm, pool_gemm, argmax_gemm);
+  TensorGEMM y_gemm    = linear_gemm(pool_gemm);   // 128 channels -> LinearGEMM kernel
 
   Tensor out1 = conv1(input);
   Tensor out2 = conv2(out1);
-  out2.Resize(linear_in, 1, 1);                    // flatten: the reference linear backward wants it
-  Tensor y    = linear(out2);
+  // the reference pool sees exactly what the GEMM pool saw (see the comment at the top)
+  Tensor pool_in = ToReference(out2_gemm);
+  Tensor argmax(batch_size, pool_width, pool_width, out_channels, true, false);
+  Tensor pool = MaxPool2D(pool_in, argmax);
+  pool.Resize(linear_in, 1, 1);                    // flatten: the reference linear backward wants it
+  Tensor y    = linear(pool);
 
   // ---- loss ----
   TensorGEMM dy_gemm = MSELossDeriv(y_gemm, target_gemm);
@@ -244,17 +258,25 @@ int main() {
 
   // ---- backward through the linear layer. Gradients accumulate, so start from zero ----
   linear_gemm.ZeroGrad();
-  TensorGEMM dY2_gemm(batch_size, conv2_width, out_channels);   // shaped like out2_gemm
-  linear_gemm.Backward(out2_gemm, dy_gemm, dY2_gemm);           // 128 channels -> strided batched
+  TensorGEMM dP_gemm(batch_size, pool_width, out_channels);     // shaped like pool_gemm
+  linear_gemm.Backward(pool_gemm, dy_gemm, dP_gemm);            // 128 channels -> strided batched
 
   linear.ZeroGrad();
-  Tensor dY2(batch_size, linear_in, 1, 1, true, false);
-  linear.Backward(out2, dy, dY2);
+  Tensor dP(batch_size, linear_in, 1, 1, true, false);
+  linear.Backward(pool, dy, dP);
   cudaDeviceSynchronize();
 
-  // back to image shape for the conv layers
-  out2.Resize(conv2_width, conv2_width, out_channels);
-  dY2.Resize (conv2_width, conv2_width, out_channels);
+  // back to image shape for the pool
+  pool.Resize(pool_width, pool_width, out_channels);
+  dP.Resize  (pool_width, pool_width, out_channels);
+
+  // ---- backward through the pool ----
+  // fill with junk first, so the padding check proves the kernel zeroes dY2
+  TensorGEMM dY2_gemm(batch_size, conv2_width, out_channels);   // shaped like out2_gemm
+  Utils::RandomFill(dY2_gemm._dev_data, dY2_gemm.totalSize());
+  MaxPool2DLoss(dP_gemm, argmax_gemm, dY2_gemm);
+
+  Tensor dY2 = MaxPool2DLoss(pool_in, dP, argmax);
 
   // ---- backward through the convolutions, reference ----
   Tensor grad2(out_channels, filter_size, filter_size, mid_channels, true, false);
@@ -278,15 +300,21 @@ int main() {
   conv1_gemm.WeightGradient(input_gemm, dY1_gemm, grad1_gemm);
 
   // ---- compare, in the order things were computed, so a failure says where it started ----
+  // argmaxes are integer indices: identical inputs mean any mismatch is >= 1 and fails
   bool match = true;
-  match &= CompareTensors ("forward layer 1",          out1_gemm, out1);
-  match &= CompareTensors ("forward layer 2",          out2_gemm, out2);
-  match &= CompareTensors ("forward linear",           y_gemm,    y);
-  match &= CompareTensors ("loss derivative",          dy_gemm,   dy);
+  match &= CompareTensors ("forward layer 1",          out1_gemm,   out1);
+  match &= CompareTensors ("forward layer 2",          out2_gemm,   out2);
+  match &= CompareTensors ("forward pool",             pool_gemm,   pool);
+  match &= PaddingIsZero  ("forward pool padding",     pool_gemm);
+  match &= CompareTensors ("pool argmax",              argmax_gemm, argmax);
+  match &= CompareTensors ("forward linear",           y_gemm,      y);
+  match &= CompareTensors ("loss derivative",          dy_gemm,     dy);
   match &= PaddingIsZero  ("loss derivative padding",  dy_gemm);
   match &= CompareLinearGradient("gradient linear",    linear_gemm, linear);
-  match &= CompareTensors ("linear passback",          dY2_gemm,  dY2);
-  match &= PaddingIsZero  ("linear passback padding",  dY2_gemm);
+  match &= CompareTensors ("linear passback",          dP_gemm,     dP);
+  match &= PaddingIsZero  ("linear passback padding",  dP_gemm);
+  match &= CompareTensors ("pool passback",            dY2_gemm,    dY2);
+  match &= PaddingIsZero  ("pool passback padding",    dY2_gemm);
   match &= CompareGradient("gradient layer 2",         conv2_gemm, grad2_gemm, grad2);
   match &= CompareGradient("gradient layer 1",         conv1_gemm, grad1_gemm, grad1);
   std::cout << (match ? "PASS" : "FAIL") << "\n";
@@ -303,12 +331,19 @@ int main() {
   target.Clear();
   out1_gemm.Clear();
   out2_gemm.Clear();
+  pool_gemm.Clear();
+  argmax_gemm.Clear();
   y_gemm.Clear();
   out1.Clear();
   out2.Clear();
+  pool_in.Clear();
+  argmax.Clear();
+  pool.Clear();
   y.Clear();
   dy_gemm.Clear();
   dy.Clear();
+  dP_gemm.Clear();
+  dP.Clear();
   dY2_gemm.Clear();
   dY2.Clear();
   grad1.Clear();

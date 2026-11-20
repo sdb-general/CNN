@@ -14,7 +14,7 @@ constexpr int kPoolSize   = 3;
 constexpr int kPoolStride = 2;
 
 // Spatial size of the max pool output for a given input width/height
-inline int MaxPool2DOutSize(int in) { return 1 + (in - kPoolSize) / kPoolStride; }
+constexpr int MaxPool2DOutSize(int in) { return 1 + (in - kPoolSize) / kPoolStride; }
 
 Tensor MaxPool2D(Tensor& input); // normal overload without holding the argmaxes
 
