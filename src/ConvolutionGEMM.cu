@@ -21,6 +21,12 @@ Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, i
 
   // we need to populate this. Worry about that later.
   _dev_data = Utils::GetDeviceArray<float>( totalSize() );
+
+  _M_backprop = PadToBoundary( _in_channels, 128 );
+  _K_backprop = PadToBoundary( kernel_size*kernel_size*_out_channels, 8 );
+
+  // zeroed by GetDeviceArray. The shuffle never writes the padding, so it stays zero
+  _backprop_weights = Utils::GetDeviceArray<float>( _M_backprop * _K_backprop );
 }
 
 void Convolution2DGEMM::ConvertFromConvolution2D(Convolution2D& conv) {
@@ -175,6 +181,73 @@ void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_der
     input._width,                     // in_width
     input.imageSize(),                // in_slot       - pad(in_width^2, 4)
     input._num_images                 // batch_size
+  );
+  cudaDeviceSynchronize();
+}
+
+void Convolution2DGEMM::ShuffleWeights() {
+  // one thread per real element of a W row. y must be exactly _out_channels:
+  // the kernel doesn't check it, and W's padded rows would land past A's real columns
+  const int row_width = _in_channels * _size * _size;
+
+  dim3 blocks( (row_width + 255) / 256, _out_channels, 1 );
+  dim3 threads( 256, 1, 1 );
+
+  Kernels::ShuffleConvolutionWeights<<<blocks, threads>>>(
+    _dev_data,          // W
+    _backprop_weights,  // A
+    _K,                 // ld_w - padded row stride of W
+    _K_backprop,        // ld_a - padded row stride of A
+    _size,              // filter_size
+    _in_channels        // in_channels
+  );
+  cudaDeviceSynchronize();
+}
+
+// Allocating overload: build dX, then call the in-place version
+TensorGEMM Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv) {
+  TensorGEMM input_deriv( output_deriv._num_images, _input_tensor_width, _in_channels );
+  this->InputGradient(output_deriv, input_deriv);
+  return input_deriv;
+}
+
+// Input gradient. output_deriv is dL/dY (same layout as the forward output),
+// input_deriv is dL/dX (same layout as the forward input).
+// Writes every element of input_deriv, including padded rows and pixel slots
+// (as zeros), so it doesn't need clearing beforehand.
+void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& input_deriv) {
+  assert(output_deriv._channels   == _out_channels);
+  assert(output_deriv._width      == _output_tensor_width);
+  assert(output_deriv.imageSize() == _N);
+
+  assert(input_deriv._num_images == output_deriv._num_images);
+  assert(input_deriv._channels   == _in_channels);
+  assert(input_deriv._width      == _input_tensor_width);
+
+  const int num_images = input_deriv._num_images;
+  assert((input_deriv.imageSize() * num_images) % 128 == 0);   // no partial tiles along N
+
+  // the shuffled weights must match the current W. Cheap enough to just redo every time
+  ShuffleWeights();
+
+  // x blocks walk the input pixel slots (cols of dX), y blocks walk the in channels (rows of dX)
+  dim3 blocks( (input_deriv.imageSize() * num_images) / 128, _M_backprop / 128, 1 );
+  dim3 threads( 32, 8, 1 );
+
+  Kernels::Convolution2DGEMMBackProp<<<blocks, threads>>>(
+    _backprop_weights,                 // A  - shuffled weights, plain load
+    output_deriv._dev_data,            // dY - gathered from
+    input_deriv._dev_data,             // dX - C
+    _out_channels * _size * _size,     // K        - real rows of B
+    _K_backprop,                       // K_padded - row stride of A, K loop bound
+    _size,                             // filter_size
+    _stride,                           // stride
+    _padding,                          // padding
+    _output_tensor_width,              // out_width
+    _N,                                // out_slot  - pad(out_width^2, 4)
+    _input_tensor_width,               // in_width
+    input_deriv.imageSize(),           // in_slot   - pad(in_width^2, 4)
+    num_images                         // batch_size
   );
   cudaDeviceSynchronize();
 }

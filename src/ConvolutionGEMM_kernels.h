@@ -45,14 +45,6 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
   // thread local results in registers
   float threadResults[8*8] = {0};
 
-  // we need two threads to per row to each load a float 4 from the A matrix
-  // we assume launch bounds of 32,8,1
-  // we move down 128 rows for each y block
-  // we move down 16 rows per warp
-  // finally,we have 2 threads per row
-  const unsigned A_row = threadIdx.y * 16 + threadIdx.x / 2; // + blockIdx.y * 128
-  const unsigned A_col = threadIdx.x & 1; // this needs to be modified when we move across K blocks
-
   const unsigned B_row = threadIdx.y;
   const unsigned B_col = 4 * threadIdx.x; // + blockIdx.x * 128
 
@@ -141,14 +133,6 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
   // thread local results in registers
   float threadResults[8*8] = {0};
 
-  // we need two threads to per row to each load a float 4 from the A matrix
-  // we assume launch bounds of 32,8,1
-  // we move down 128 rows for each y block
-  // we move down 16 rows per warp
-  // finally,we have 2 threads per row
-  const unsigned A_row = threadIdx.y * 16 + threadIdx.x / 2; // + blockIdx.y * 128
-  const unsigned A_col = threadIdx.x & 1; // this needs to be modified when we move across K blocks
-
   const unsigned B_row = threadIdx.y;
   const unsigned B_col = 4 * threadIdx.x; // + blockIdx.x * 128
 
@@ -227,7 +211,8 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
 //
 template <unsigned BM = 64, unsigned BN = 64, unsigned BK = 8,
           unsigned TM = 8,  unsigned TN = 8>
-__global__ __launch_bounds__((BM/TM) * (BN/TN)) void Convolution2DGEMMGradient(
+__global__ __launch_bounds__((BM/TM) * (BN/TN)) void
+Convolution2DGEMMGradient(
   float* __restrict__ X,  // original input to the convolution
   float* __restrict__ dY, // gradient of the output
   float* __restrict__ dW, // gradient of the convolution,
@@ -404,6 +389,156 @@ __global__ __launch_bounds__((BM/TM) * (BN/TN)) void Convolution2DGEMMGradient(
     }
   }
 
+}
+
+// Small kernel to "tranpose" each F^2 long filter into the format required for backprop GEMM
+// launch with 256,1,1, and one y block per out_channel.
+//
+// The idea here is that each block of F2 is placed sequentially along each row in W. This kernel
+// makes it so that subsequent chunks of size F2 are still oriented along a row (pointing to the
+// right) but subsequent F2 blocks go on subsequent rows.
+__global__ void
+ShuffleConvolutionWeights(
+  const float* __restrict__ W,
+        float* __restrict__ A,
+  const unsigned ld_w,       // pass in true padded with of W
+  const unsigned ld_a,       // pass in true padded with of A
+  const unsigned filter_size,
+  const unsigned in_channels
+) {
+  // we expect in_channels/out_channels to be largely multiples of 128
+  const unsigned F2   = filter_size*filter_size;
+
+  // decode position in w
+  const unsigned out_ch = blockIdx.y; // row of w
+  const unsigned tid_x  = blockIdx.x * blockDim.x + threadIdx.x;
+  const unsigned in_ch  = tid_x / F2;
+  const unsigned tap    = tid_x % F2;
+
+  if (
+    // Make sure we haven't reached beyond end of logical row of W
+    // We can't check against ld_w here, because we would pick up zeroes
+    // intended for cache line padding and dump them in the middle of A
+    tid_x < in_channels * F2
+  ) {
+    // move down in_ch rows, out_ch lots of F2, 
+    A[ in_ch * ld_a + out_ch * F2 + tap ] = W[ out_ch * ld_w + tid_x ];
+  }
+
+}
+
+// Kernel to pass the gradient backwards through this layer
+__global__ void
+Convolution2DGEMMBackProp(
+  float* __restrict__ A,   // rearranged weights, pad(in_channels,128) x K_padded, padding zeroed
+  float* __restrict__ dY,  // TensorGEMM, out_channels rows, row stride out_slot * batch_size
+  float* __restrict__ dX,  // TensorGEMM, in_channels rows,  row stride in_slot  * batch_size
+
+  // K geometry (rows of B)
+  int K,                   // real out_channels * filter_size^2
+  int K_padded,            // K padded to 8: row stride of A, and the K loop bound
+
+  // filter
+  int filter_size,
+  int stride,
+  int padding,
+
+  // dY geometry (the gathered operand)
+  int out_width,           // bounds check on (oy, ox)
+  int out_slot,            // pad(out_width^2, 4)
+
+  // dX geometry (the output, N dimension)
+  int in_width,            // decode column -> (iy, ix)
+  int in_slot,             // pad(in_width^2, 4); real pixels = in_width^2
+
+  int batch_size           // row strides are slot * batch_size for both tensors
+){
+  constexpr unsigned BM = 128;
+  constexpr unsigned BN = 128;
+  constexpr unsigned BK = 8;
+
+  // allocate space for the current blocktile in smem
+  __shared__ __align__(16) float As[BM * BK];
+  __shared__ __align__(16) float Bs[BK * BN];
+
+  // thread local results in registers
+  float threadResults[8*8] = {0};
+
+  // B tile mapping. It's the same as the forward kernel, i.e. each thread loads
+  // 4 consecutive columns (input pixel slots) of one row. Logical B needs to be
+  // out_ch * F2 rows and in_image_size^2 * batch_size cols. All we have is dY,
+  // which is out_ch rows and in_image_size^2 * batch_size cols.
+  //
+  // Recall, we need to load 8 rows * 128 cols from logical B in this step
+  const unsigned B_row = threadIdx.y;     // 0..7, row within this BK step
+  const unsigned B_col = 4 * threadIdx.x; // 0..124, col within the BN tile
+
+  // convert 256 threads into 16*16 tile for writing output
+  const unsigned output_col_group = (threadIdx.y * blockDim.x + threadIdx.x) % 16;
+  const unsigned output_row_group = (threadIdx.y * blockDim.x + threadIdx.x) / 16;
+
+  const unsigned F2        = filter_size * filter_size;
+  const unsigned in_pixels = in_width * in_width;   // basically in_slot without the padding
+  const unsigned ld_dy     = out_slot * batch_size; // row stride of dY
+  const unsigned ld_c      = in_slot  * batch_size; // row stride of dX (we write back to this)
+
+  // Again, as we walk K, each thread stays on the same column. So we can decode them once
+  // global_col and in_slot are both multiples of 4, so all 4 columns are in the same image.
+  const unsigned global_col = blockIdx.x * BN + B_col;
+  const unsigned image      = global_col / in_slot;
+  const float*   dY_image   = dY + image * out_slot;
+
+  int col_iy[4];
+  int col_ix[4];
+  int col_ok[4];
+
+  #pragma unroll
+  for (int i=0; i<4; i++) {
+    const unsigned pixel = (global_col + i) % in_slot; // how far into one image are we?
+    col_ok[i] = pixel < in_pixels;
+    col_iy[i] = pixel / in_width;
+    col_ix[i] = pixel % in_width;
+  }
+
+  for (unsigned k_idx=0; k_idx < K; k_idx += BK) {
+    // plain load from A, assuming the tranposition from W has been done already
+    LoadATile(As, A, K_padded, k_idx);
+
+    // decode this thread's row of B -> (out_channel, fy, fx)
+    const unsigned k      = k_idx + B_row;
+    const bool     row_ok = k < K;
+    const unsigned o      = k / F2;
+    const unsigned f      = k % F2;
+    const int      fy     = f / filter_size;
+    const int      fx     = f % filter_size;
+
+    const float* dY_row = dY_image + o * ld_dy; // channel o of this image
+    float4 tmp_b;
+
+    #pragma unroll
+    for (int i=0; i<4; i++) {
+      // where was the top left corner of the filter when tap (fy,fx) was
+      // hovering over input pixel (iy, ix)
+      const int ny = col_iy[i] + padding - fy; // = oy * stride, if it exists
+      const int nx = col_ix[i] + padding - fx; // = ox * stride, if it exists
+      const int oy = ny / stride;
+      const int ox = nx / stride;
+
+      const bool ok = row_ok and col_ok[i]
+        and ny >= 0 and nx >=0                   // filter isn't hanging off the top/left
+        and ny % stride ==0 and nx % stride == 0 // this tap wasn't skipped due to stride
+        and oy < out_width and ox < out_width;   // filter isn't hanging off the bottom right
+
+      reinterpret_cast<float*>(&tmp_b)[i] = ok ? dY_row[ oy * out_width + ox ] : 0.0f;
+    }
+    *reinterpret_cast<float4*>( Bs + BN * B_row + B_col ) = tmp_b;
+    __syncthreads();
+
+    AccumulateTile<BM, BN>(threadResults, As, Bs, output_row_group, output_col_group);
+    __syncthreads();
+  }
+
+  StoreCTile(threadResults, dX, ld_c, output_row_group, output_col_group);
 }
 
 } // namespace Kernels

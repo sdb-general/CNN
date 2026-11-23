@@ -24,6 +24,12 @@ struct Convolution2DGEMM {
 
   float* _dev_data;
 
+  // W block-transposed for the backward pass: _M_backprop x _K_backprop, padding zeroed.
+  // Rebuilt from _dev_data by ShuffleWeights().
+  float* _backprop_weights = nullptr;
+  int    _M_backprop;   // in_channels, padded to 128
+  int    _K_backprop;   // out_channels * size^2, padded to 8
+
   Convolution2DGEMM() = delete;
   Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels);
   Convolution2DGEMM(const Convolution2DGEMM&) = default;
@@ -40,12 +46,22 @@ struct Convolution2DGEMM {
   // dW = dY x im2col(X)^T. gradient must hold totalSize() floats (same layout as _dev_data)
   void WeightGradient( TensorGEMM& input, TensorGEMM& output_deriv, float* gradient );
 
+  // rebuild _backprop_weights from the current _dev_data
+  void ShuffleWeights();
+
+  // dX = shuffled(W) x gather(dY). input_deriv is shaped like this layer's input
+  void       InputGradient( TensorGEMM& output_deriv, TensorGEMM& input_deriv );
+  TensorGEMM InputGradient( TensorGEMM& output_deriv );
+
   // Slight red herring.
   inline size_t totalSize() const { return _M*_K; };
 
   void ConvertFromConvolution2D(Convolution2D&);
 
-  void Clear() { if (_dev_data) cudaFree(_dev_data); }
+  void Clear() {
+    if (_dev_data)         cudaFree(_dev_data);
+    if (_backprop_weights) cudaFree(_backprop_weights);
+  }
 };
 
 

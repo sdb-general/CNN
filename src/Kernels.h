@@ -3,6 +3,7 @@
 namespace Kernels{
 
 // harcoding 128 since we designed this for writing 128*128 tiles per block back to main memory
+// This kernel loads a 8*8 block per thread from main memory into shared memeory
 __device__ __forceinline__ void
 LoadATile(
   float (&As)[128*8],
