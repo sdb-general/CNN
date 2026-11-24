@@ -24,6 +24,11 @@ Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, i
   // we need to populate this. Worry about that later.
   _dev_data = Utils::GetDeviceArray<float>( totalSize() );
 
+  // zeroed by GetDeviceArray: a fresh layer has no bias, and the padding starts at zero
+  _bias          = Utils::GetDeviceArray<float>( biasSize() );
+  _bias_gradient = Utils::GetDeviceArray<float>( biasSize() );
+
+
   _M_backprop = PadToBoundary( _in_channels, 128 );
   _K_backprop = PadToBoundary( kernel_size*kernel_size*_out_channels, 8 );
 
@@ -89,6 +94,7 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
       _dev_data,              // A - the weight matrix, M x K
       input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
       output._dev_data,       // C
+      _bias,
       _size,                  // filter_size
       _in_channels,           // in_channels
       _M,                     // M - out_channels, padded to 128
@@ -108,6 +114,7 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
       _dev_data,              // A - the weight matrix, M x K
       input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
       output._dev_data,       // C
+      _bias,
       _size,                  // filter_size
       _in_channels,           // in_channels
       _M,                     // M - out_channels, padded to 128
@@ -146,6 +153,7 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
       _dev_data,              // A - the weight matrix, M x K
       input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
       output._dev_data,       // C
+      _bias,
       _size,                  // filter_size
       _in_channels,           // in_channels
       _M,                     // M - out_channels, padded to 128
@@ -165,6 +173,7 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
       _dev_data,              // A - the weight matrix, M x K
       input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
       output._dev_data,       // C
+      _bias,
       _size,                  // filter_size
       _in_channels,           // in_channels
       _M,                     // M - out_channels, padded to 128
@@ -309,4 +318,17 @@ void Convolution2DGEMM::Backward(TensorGEMM& input, const TensorGEMM& output, Te
 
   WeightGradient(input, output_deriv, gradient);
   InputGradient (output_deriv, input_deriv);
+}
+
+// only the real entries are written, so the padding up to _M stays zero
+void Convolution2DGEMM::CopyBiasToDevice(const float* host_bias) {
+  cudaMemcpy( _bias, host_bias, _out_channels * sizeof(float), cudaMemcpyHostToDevice );
+}
+
+void Convolution2DGEMM::RandomFillBias() {
+  Utils::RandomFill( _bias, _out_channels );
+}
+
+void Convolution2DGEMM::ZeroBias() {
+  cudaMemset( _bias, 0, biasSize() * sizeof(float) );
 }

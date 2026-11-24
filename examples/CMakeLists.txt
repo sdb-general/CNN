@@ -10,6 +10,7 @@ set(TARGET_NAMES
   test_linear_gemm_backward
   test_gemm_backward
   test_gemm_backprop
+  test_conv_reference
 )
 
 # Loop over each target name in the list

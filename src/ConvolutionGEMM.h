@@ -26,6 +26,18 @@ struct Convolution2DGEMM {
 
   float* _dev_data;
 
+  // one bias per output channel, padded to _M with zeros, so every 128-row tile has an
+  // entry for each row it writes, and the padded output rows stay exactly zero
+  float* _bias = nullptr;
+  float* _bias_gradient = nullptr;
+
+  // bias: _out_channels real entries, padded to _M. The padding must stay zero
+  inline size_t biasSize() const { return _M; }
+  void CopyBiasToDevice(const float* host_bias);   // host_bias holds _out_channels floats
+  void RandomFillBias();                           // real entries only, padding stays zero
+  void ZeroBias();
+
+
   // W block-transposed for the backward pass: _M_backprop x _K_backprop, padding zeroed.
   // Rebuilt from _dev_data by ShuffleWeights().
   float* _backprop_weights = nullptr;
@@ -70,6 +82,8 @@ struct Convolution2DGEMM {
   void Clear() {
     if (_dev_data)         cudaFree(_dev_data);
     if (_backprop_weights) cudaFree(_backprop_weights);
+    if (_bias)             cudaFree(_bias);
+    if (_bias_gradient)    cudaFree(_bias_gradient);
   }
 };
 

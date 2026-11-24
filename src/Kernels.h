@@ -56,14 +56,19 @@ AccumulateTile(
   }
 }
 
-template <bool with_relu>
+// Warning - hardcoded assumptions of writing 128*128 tile per block
+// back to the output matrix
+template <bool with_relu, bool with_bias=false>
 __device__ __forceinline__ void
 StoreCTile(
   float (&threadResults)[8*8],
   float* __restrict__ C,
   const unsigned ld_c, // row stride - how many floats per row of the C matrix?
   const unsigned output_row_group,
-  const unsigned output_col_group
+  const unsigned output_col_group,
+  const float* __restrict__ bias = nullptr, // one per row of C, padded to cover every 128-row tile
+  const unsigned slot            = 1,       // columns per image, (pad(width^2, 4))
+  const unsigned real_pixels     = 1        // real cols per image (width^2)
 ) {
   // Reminder - each block writes 128*128 back to C. So we need
   // to move down blockIdx.y * 128 rows, and move along 
@@ -71,9 +76,30 @@ StoreCTile(
   // position within the block, i.e. each thread is writing
   // an 8*8 tile back to C, and we need to move across/down
   // accordingly.
-  float* C_thread = C
-    + ( blockIdx.y * 128 + output_row_group * 8 ) * ld_c
-    +   blockIdx.x * 128 + output_col_group * 8;
+  const unsigned row0 = blockIdx.y * 128 + output_row_group * 8;
+  const unsigned col0 = blockIdx.x * 128 + output_col_group * 8;
+  float* C_thread = C + row0 * ld_c + col0;
+
+  if constexpr (with_bias) {
+    // this thread's 8 rows start on a multiple of 8, so two aligned float4 loads
+    const float4 b_lo = *reinterpret_cast<const float4*>( bias + row0     );
+    const float4 b_hi = *reinterpret_cast<const float4*>( bias + row0 + 4 );
+    const float  b[8] = { b_lo.x, b_lo.y, b_lo.z, b_lo.w, b_hi.x, b_hi.y, b_hi.z, b_hi.w };
+
+    // only real pixels get the bias, so the padded slots stay exactly zero
+    bool real[8];
+    #pragma unroll
+    for (unsigned idx = 0; idx < 8; idx++)
+      real[idx] = ( (col0 + idx) % slot ) < real_pixels;
+
+    #pragma unroll
+    for (unsigned idy = 0; idy < 8; idy++) {
+      #pragma unroll
+      for (unsigned idx = 0; idx < 8; idx++)
+        threadResults[ 8*idy + idx ] += real[idx] ? b[idy] : 0.0f;
+    }
+  }
+
 
   if constexpr (with_relu) {
     #pragma unroll

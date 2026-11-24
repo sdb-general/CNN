@@ -1,5 +1,5 @@
 build/
 release/
-data/
+data/reference
 cifar-10-binary/
 .claude
