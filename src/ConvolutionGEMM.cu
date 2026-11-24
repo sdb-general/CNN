@@ -4,14 +4,16 @@
 #include "Tensor.h"
 #include "MatMul.h"
 #include "ConvolutionGEMM_kernels.h"
+#include "ReLU.h"
 #include <iostream>
 
 // make another one later that takes a Tensor as an argument...
-Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels)
+Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels, bool with_relu)
 : _size(kernel_size), _stride(stride), _padding(padding),
   _input_tensor_width(input_width),
   _in_channels(in_channels), _out_channels(out_channels),
-  _output_tensor_width( 1 + ( input_width  + 2*padding - ( kernel_size-1 ) - 1 ) / stride )
+  _output_tensor_width( 1 + ( input_width  + 2*padding - ( kernel_size-1 ) - 1 ) / stride ),
+  _with_relu(with_relu)
 {
   
   // It won't work in the init list
@@ -75,29 +77,52 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
   assert(output._channels   == _out_channels);
   assert(output._width      == _output_tensor_width);
   assert(output.imageSize() == _N);
+  assert(output.rows() >= _M);   // StoreCTile writes _M rows
 
   // each X block consumes 128 cols from the fully constructed B matrix
   // each Y block consumes 128 rows from the fully constructed A matrix
   dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
   dim3 threads(32,8,1);
 
-  Kernels::Convolution2DGEMM<<<blocks, threads>>>(
-    _dev_data,              // A - the weight matrix, M x K
-    input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
-    output._dev_data,       // C
-    _size,                  // filter_size
-    _in_channels,           // in_channels
-    _M,                     // M - out_channels, padded to 128
-    _K,                     // K - filter_size^2 * in_channels, padded to 8
-    _output_tensor_width,   // output_image_size      - output WIDTH
-    _N,                     // output_image_size_flat - pad(width^2, 4)
-    input._width,           // input_width            - logical width, for the padding bounds check
-    input._width_padding,   // input_row_stride       - Tensor rows are padded
-    _stride,                // stride
-    _padding,               // padding
-    input.imageSize(),      // input_image_size_flat  - channel stride
-    input._num_images       // batch_size
-  );
+  if (_with_relu) {
+    Kernels::Convolution2DGEMM<true><<<blocks, threads>>>(
+      _dev_data,              // A - the weight matrix, M x K
+      input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
+      output._dev_data,       // C
+      _size,                  // filter_size
+      _in_channels,           // in_channels
+      _M,                     // M - out_channels, padded to 128
+      _K,                     // K - filter_size^2 * in_channels, padded to 8
+      _output_tensor_width,   // output_image_size      - output WIDTH
+      _N,                     // output_image_size_flat - pad(width^2, 4)
+      input._width,           // input_width            - logical width, for the padding bounds check
+      input._width_padding,   // input_row_stride       - Tensor rows are padded
+      _stride,                // stride
+      _padding,               // padding
+      input.imageSize(),      // input_image_size_flat  - channel stride
+      input._num_images       // batch_size
+    );
+  }
+  else {
+    Kernels::Convolution2DGEMM<false><<<blocks, threads>>>(
+      _dev_data,              // A - the weight matrix, M x K
+      input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
+      output._dev_data,       // C
+      _size,                  // filter_size
+      _in_channels,           // in_channels
+      _M,                     // M - out_channels, padded to 128
+      _K,                     // K - filter_size^2 * in_channels, padded to 8
+      _output_tensor_width,   // output_image_size      - output WIDTH
+      _N,                     // output_image_size_flat - pad(width^2, 4)
+      input._width,           // input_width            - logical width, for the padding bounds check
+      input._width_padding,   // input_row_stride       - Tensor rows are padded
+      _stride,                // stride
+      _padding,               // padding
+      input.imageSize(),      // input_image_size_flat  - channel stride
+      input._num_images       // batch_size
+    );   
+  }
+
   cudaDeviceSynchronize();
 }
 
@@ -111,27 +136,49 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
   assert(output._channels   == _out_channels);
   assert(output._width      == _output_tensor_width);
   assert(output.imageSize() == _N);
+  assert(output.rows() >= _M);   // StoreCTile writes _M rows
 
   dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
   dim3 threads(32,8,1);
 
-  Kernels::Convolution2DGEMM_To_GEMM<<<blocks, threads>>>(
-    _dev_data,              // A - the weight matrix, M x K
-    input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
-    output._dev_data,       // C
-    _size,                  // filter_size
-    _in_channels,           // in_channels
-    _M,                     // M - out_channels, padded to 128
-    _K,                     // K - filter_size^2 * in_channels, padded to 8
-    _output_tensor_width,   // output_image_size      - output WIDTH
-    _N,                     // output_image_size_flat - pad(width^2, 4)
-    input._width,           // input_width            - logical width, for the padding bounds check
-    input._width,           // input_row_stride       - TensorGEMM rows aren't padded
-    _stride,                // stride
-    _padding,               // padding
-    input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
-    input._num_images       // batch_size
-  );
+  if (_with_relu) {
+    Kernels::Convolution2DGEMM_To_GEMM<true><<<blocks, threads>>>(
+      _dev_data,              // A - the weight matrix, M x K
+      input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
+      output._dev_data,       // C
+      _size,                  // filter_size
+      _in_channels,           // in_channels
+      _M,                     // M - out_channels, padded to 128
+      _K,                     // K - filter_size^2 * in_channels, padded to 8
+      _output_tensor_width,   // output_image_size      - output WIDTH
+      _N,                     // output_image_size_flat - pad(width^2, 4)
+      input._width,           // input_width            - logical width, for the padding bounds check
+      input._width,           // input_row_stride       - TensorGEMM rows aren't padded
+      _stride,                // stride
+      _padding,               // padding
+      input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
+      input._num_images       // batch_size
+    );
+  }
+  else {
+    Kernels::Convolution2DGEMM_To_GEMM<false><<<blocks, threads>>>(
+      _dev_data,              // A - the weight matrix, M x K
+      input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
+      output._dev_data,       // C
+      _size,                  // filter_size
+      _in_channels,           // in_channels
+      _M,                     // M - out_channels, padded to 128
+      _K,                     // K - filter_size^2 * in_channels, padded to 8
+      _output_tensor_width,   // output_image_size      - output WIDTH
+      _N,                     // output_image_size_flat - pad(width^2, 4)
+      input._width,           // input_width            - logical width, for the padding bounds check
+      input._width,           // input_row_stride       - TensorGEMM rows aren't padded
+      _stride,                // stride
+      _padding,               // padding
+      input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
+      input._num_images       // batch_size
+    );
+  }
   cudaDeviceSynchronize();
 }
 
@@ -224,6 +271,8 @@ void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& inpu
   assert(input_deriv._channels   == _in_channels);
   assert(input_deriv._width      == _input_tensor_width);
 
+  assert(input_deriv.rows() >= _M_backprop);   // StoreCTile writes _M_backprop rows
+
   const int num_images = input_deriv._num_images;
   assert((input_deriv.imageSize() * num_images) % 128 == 0);   // no partial tiles along N
 
@@ -250,4 +299,14 @@ void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& inpu
     num_images                         // batch_size
   );
   cudaDeviceSynchronize();
+}
+
+// Full backward pass: undo the fused ReLU (if any), then both GEMMs. Masking is
+// idempotent, so a caller that already masked output_deriv gets the same result
+void Convolution2DGEMM::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
+                                 float* gradient, TensorGEMM& input_deriv) {
+  if (_with_relu) ReLUBackward(output, output_deriv);
+
+  WeightGradient(input, output_deriv, gradient);
+  InputGradient (output_deriv, input_deriv);
 }

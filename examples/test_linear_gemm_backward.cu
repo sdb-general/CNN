@@ -49,7 +49,7 @@ Tensor ToFlatTensor(TensorGEMM& t) {
 // padding, so both are the same row-major N x w*w matrix and a straight copy does it
 TensorGEMM ToTensorGEMM(const Tensor& t, int width) {
   assert(!t._pad && t._width == width * width && t._height == 1 && t._channels == 1);
-  TensorGEMM out(t._num_images, width, 1);
+  TensorGEMM out(t._num_images, width, 1, 1);
   assert(out.imageSize() == width * width);
   cudaMemcpy(out._dev_data, t._dev_data, t.totalSize() * sizeof(float), cudaMemcpyDeviceToDevice);
   return out;
@@ -85,8 +85,8 @@ int main() {
   target.RandomFill();
 
   // ================= forward =================
-  TensorGEMM h_gemm(batch_size, hidden_width, 1);
-  TensorGEMM y_gemm(batch_size, output_width, 1);
+  TensorGEMM h_gemm(batch_size, hidden_width, 1, 1);
+  TensorGEMM y_gemm(batch_size, output_width, 1, 1);
   linear1(x_gemm, h_gemm);   // 128 channels -> LinearGEMM kernel
   linear2(h_gemm, y_gemm);   // 1 channel    -> cublasSgemm
 
@@ -105,10 +105,10 @@ int main() {
   linear1.ZeroGrad();
   linear2.ZeroGrad();
 
-  TensorGEMM dh_gemm(batch_size, hidden_width, 1);           // shaped like h_gemm
+  TensorGEMM dh_gemm(batch_size, hidden_width, 1, 1);        // shaped like h_gemm
   TensorGEMM dx_gemm(batch_size, in_width, in_channels);     // shaped like x_gemm
-  linear2.Backward(h_gemm, dy_gemm, dh_gemm);                // 1 channel    -> sgemm
-  linear1.Backward(x_gemm, dh_gemm, dx_gemm);                // 128 channels -> strided batched
+  linear2.Backward(h_gemm, y_gemm, dy_gemm, dh_gemm);        // 1 channel    -> sgemm
+  linear1.Backward(x_gemm, h_gemm, dh_gemm, dx_gemm);        // 128 channels -> strided batched
   cudaDeviceSynchronize();
 
   Tensor dw1_gemm = SnapshotGradient(linear1);
@@ -120,8 +120,8 @@ int main() {
 
   Tensor dh_reg(batch_size, linear1_out, 1, 1, true, false);
   Tensor dx_reg(batch_size, linear1_in,  1, 1, true, false);
-  linear2.Backward(h_reg, dy_reg, dh_reg);
-  linear1.Backward(x_reg, dh_reg, dx_reg);
+  linear2.Backward(h_reg, y_reg, dy_reg, dh_reg);
+  linear1.Backward(x_reg, h_reg, dh_reg, dx_reg);
   cudaDeviceSynchronize();
 
   Tensor dw1_reg = SnapshotGradient(linear1);

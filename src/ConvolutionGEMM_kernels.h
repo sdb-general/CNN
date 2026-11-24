@@ -18,6 +18,7 @@ __global__ void ConvertConvolutionToGEMM( float* __restrict__ dst, float* __rest
 
 // This name is a slight misnomer, since this is the kernel that should take in
 // a normal tensor and spit out TensorGEMM.
+template <bool with_relu=false>
 __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B, float* __restrict__ C,
   int filter_size, int in_channels,
   int M, // out_channels
@@ -102,12 +103,16 @@ __global__ void Convolution2DGEMM( float* __restrict__ A, float* __restrict__ B,
 
   // write back to C
   const unsigned ld_c = output_image_size_flat * batch_size;
-  StoreCTile(threadResults, C, ld_c, output_row_group, output_col_group);
+  StoreCTile<with_relu>(threadResults, C, ld_c, output_row_group, output_col_group);
 }
 
 // Now we can write the same kernel as above, but with different routine for loading B.
 // We are going to use this one for Convolutions of tensorgemm->tensorgemm
-__global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restrict__ B, float* __restrict__ C,
+template <bool with_relu=false>
+__global__ void Convolution2DGEMM_To_GEMM(
+  float* __restrict__ A,
+  float* __restrict__ B,
+  float* __restrict__ C,
   int filter_size, int in_channels,
   int M, // out_channels
   int K, // this is just in_channels * filter_size * filter_size but we need it padded
@@ -196,7 +201,7 @@ __global__ void Convolution2DGEMM_To_GEMM( float* __restrict__ A, float* __restr
   }
 
   const unsigned ld_c = output_image_size_flat * batch_size;
-  StoreCTile(threadResults, C, ld_c, output_row_group, output_col_group);
+  StoreCTile<with_relu>(threadResults, C, ld_c, output_row_group, output_col_group);
 }
 
 // Weight gradient: dW = dY x im2col(X)^T
@@ -538,7 +543,7 @@ Convolution2DGEMMBackProp(
     __syncthreads();
   }
 
-  StoreCTile(threadResults, dX, ld_c, output_row_group, output_col_group);
+  StoreCTile<false>(threadResults, dX, ld_c, output_row_group, output_col_group);
 }
 
 } // namespace Kernels

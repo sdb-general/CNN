@@ -22,6 +22,8 @@ struct Convolution2DGEMM {
   const int _stride;
   const int _padding;
 
+  const bool _with_relu;
+
   float* _dev_data;
 
   // W block-transposed for the backward pass: _M_backprop x _K_backprop, padding zeroed.
@@ -31,7 +33,7 @@ struct Convolution2DGEMM {
   int    _K_backprop;   // out_channels * size^2, padded to 8
 
   Convolution2DGEMM() = delete;
-  Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels);
+  Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels, bool with_relu=false);
   Convolution2DGEMM(const Convolution2DGEMM&) = default;
   Convolution2DGEMM(Convolution2DGEMM&&) = default;
 
@@ -52,6 +54,13 @@ struct Convolution2DGEMM {
   // dX = shuffled(W) x gather(dY). input_deriv is shaped like this layer's input
   void       InputGradient( TensorGEMM& output_deriv, TensorGEMM& input_deriv );
   TensorGEMM InputGradient( TensorGEMM& output_deriv );
+
+  // Full backward pass for this layer. output is this layer's (post-ReLU) forward output:
+  // when the layer has a fused ReLU, output_deriv is masked in place with it first, so the
+  // weight gradient and the passback both see the masked gradient. WeightGradient and
+  // InputGradient stay pure GEMMs, so they can still be called (and tested) on their own.
+  void Backward( TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
+                 float* gradient, TensorGEMM& input_deriv );
 
   // Slight red herring.
   inline size_t totalSize() const { return _M*_K; };

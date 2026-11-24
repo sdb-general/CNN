@@ -143,6 +143,11 @@ void MSELossDeriv(const TensorGEMM& output, const TensorGEMM& truth, TensorGEMM&
   assert(total_size % 4 == 0 && "MSELossDeriv: padded size must be a multiple of 4 for float4 access");
   assert(total_size + 4*threads <= std::numeric_limits<unsigned>::max() && "MSELossDeriv: tensor too large for unsigned indexing");
 
+  // the kernel walks output.totalSize() floats of all three. The real rows come first in
+  // every layout, so the other two just need at least that many
+  assert(truth.totalSize()     >= total_size && "MSELossDeriv: truth allocation too small");
+  assert(writeback.totalSize() >= total_size && "MSELossDeriv: writeback allocation too small");
+
   // real size drives the scale factor
   const size_t real_size = static_cast<size_t>(output._num_images) * output._width * output._width * output._channels;
   assert(real_size > 0           && "MSELossDeriv: empty tensor");
@@ -160,7 +165,7 @@ void MSELossDeriv(const TensorGEMM& output, const TensorGEMM& truth, TensorGEMM&
 }
 
 TensorGEMM MSELossDeriv(const TensorGEMM& output, const TensorGEMM& truth) {
-  TensorGEMM writeback(output._num_images, output._width, output._channels);
+  TensorGEMM writeback = output.Like();
   MSELossDeriv(output, truth, writeback);
   return writeback;
 }
@@ -170,7 +175,7 @@ TensorGEMM MSELossDeriv(const TensorGEMM& output, const TensorGEMM& truth) {
 On the fly loss calculation for the relu layer. If the input to this
 layer was <= 0, then set this gradient to 0.
 */
-void ReLULoss(Tensor& input, Tensor& loss){
+void ReLULoss(const Tensor& input, Tensor& loss){
   assert(input.totalSize() == loss.totalSize());
   float* input_ptr = input._dev_data;
   float* loss_ptr  = loss._dev_data;

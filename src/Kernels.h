@@ -56,6 +56,7 @@ AccumulateTile(
   }
 }
 
+template <bool with_relu>
 __device__ __forceinline__ void
 StoreCTile(
   float (&threadResults)[8*8],
@@ -73,6 +74,12 @@ StoreCTile(
   float* C_thread = C
     + ( blockIdx.y * 128 + output_row_group * 8 ) * ld_c
     +   blockIdx.x * 128 + output_col_group * 8;
+
+  if constexpr (with_relu) {
+    #pragma unroll
+    for (unsigned i=0; i<8*8; i++)
+      threadResults[i] = fmaxf( threadResults[i], 0.0f );
+  }
 
   #pragma unroll
   for (unsigned idy = 0; idy < 8; idy++) {

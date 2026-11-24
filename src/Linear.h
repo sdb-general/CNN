@@ -51,8 +51,10 @@ struct Linear2D{
 
   Tensor Like(Tensor&) const;
 
-  void Backward(const Tensor& input, const Tensor& output_deriv, Tensor& backward);
-  void Backward(TensorGEMM& input, const TensorGEMM& output_deriv, TensorGEMM& backward);
+  // output is this layer's (post-ReLU) forward output. When the layer has a fused ReLU,
+  // output_deriv is masked in place with it before the gradients are computed
+  void Backward(const Tensor& input, const Tensor& output, Tensor& output_deriv, Tensor& backward);
+  void Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv, TensorGEMM& backward);
   void ZeroGrad() const { cudaMemset( _gradient, 0, totalSizePadded() * sizeof(float) ); }
 
   // true when no column is padding, i.e. the weights are a plain out x _in_size matrix

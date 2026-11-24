@@ -2,6 +2,8 @@
 
 // forward declaration
 struct Tensor;
+struct TensorGEMM;
 
-// take a tensor by reference and return it too
-Tensor& ReLU(Tensor&);
+void ReLU(TensorGEMM&);
+void ReLU(Tensor&);
+void ReLUBackward(const TensorGEMM& output, TensorGEMM& output_deriv);

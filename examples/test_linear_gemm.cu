@@ -59,10 +59,10 @@ int main() {
   TensorGEMM conv_out_gemm = conv_gemm(input);
 
   // outputs allocated up front: 1 channel, one square "image" per row
-  TensorGEMM linear_out_gemm(batch_size, linear_out_width, 1);
+  TensorGEMM linear_out_gemm(batch_size, linear_out_width, 1, 1);
   linear(conv_out_gemm, linear_out_gemm);            // 128 channels -> LinearGEMM kernel
 
-  TensorGEMM linear2_out_gemm(batch_size, linear2_out_width, 1);
+  TensorGEMM linear2_out_gemm(batch_size, linear2_out_width, 1, 1);
   linear2(linear_out_gemm, linear2_out_gemm);        // 1 channel    -> cublasSgemm
 
   Tensor linear_out_converted  = linear_out_gemm.ToTensor();    // (N, 64, 64, 1), rows padded to 4

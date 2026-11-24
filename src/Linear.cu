@@ -5,12 +5,15 @@
 #include <cassert>
 #include <cublas_v2.h>
 #include "Kernels.h"
+#include "ReLU.h"
+#include "Loss.h"
 
 namespace Kernels{
 
 // Need some assertions as the call site to make sure that everything is divisble correctly
 // TODO: a lot of SMs are idle in this configuration. We could do some crazy stuff to
 //   split up the K dimension among z-blocks, but I don't wanna do that.
+template<bool with_relu=false>
 __global__ void LinearGEMM(
   float* __restrict__ A,
   float* __restrict__ B,
@@ -103,7 +106,14 @@ __global__ void LinearGEMM(
         threadResults[ 8 * (idy + 3) + idx ]
       );
 
-      // epilogue goes here: + bias[m..m+3], then ReLU if _with_relu
+      // epilogue goes here: + bias[m..m+3], before relu
+
+      if constexpr (with_relu) {
+        out.x = fmaxf(0.0f, out.x);
+        out.y = fmaxf(0.0f, out.y);
+        out.z = fmaxf(0.0f, out.z);
+        out.w = fmaxf(0.0f, out.w);
+      }
 
       *reinterpret_cast<float4*>(C_image + m) = out;
     }
@@ -142,6 +152,9 @@ Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
   );
 
   cublasDestroy(handle);
+
+  if (_with_relu) ReLU(output);
+
   return output;
 }
 
@@ -200,13 +213,16 @@ static bool MatchesInputLayout(const Linear2D& layer, const TensorGEMM& input) {
 }
 
 
-void Linear2D::Backward(const Tensor& input, const Tensor& output_deriv, Tensor& backward) {
+void Linear2D::Backward(const Tensor& input, const Tensor& output, Tensor& output_deriv, Tensor& backward) {
   assert(output_deriv._width == _out_size);
   assert(input._width == _in_size);
   assert(backward._width  == _in_size);
   assert(backward.totalSize() == input.totalSize());
   assert(!input._pad);
   assert((_in_channels == 1 or _in_pixels == _in_stride) && "Linear2D: per-channel padded weights need a TensorGEMM input");
+
+  // undo the fused ReLU: zero the gradient wherever this layer's output was clamped
+  if (_with_relu) ReLULoss(output, output_deriv);
 
   cublasHandle_t handle; cublasCreate(&handle);
 
@@ -269,6 +285,9 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
     );
 
     cublasDestroy(handle);
+
+    if (_with_relu) ReLU(output);
+
     return output;
   }
 
@@ -282,17 +301,33 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
   dim3 blocks( (input._num_images + 127) / 128, _out_size / 128, 1 );
   dim3 threads(32, 8, 1);
 
-  Kernels::LinearGEMM<<<blocks, threads>>>(
-    _dev_data,            // A - weights, out x in
-    input._dev_data,      // B - TensorGEMM, gathered as one image per row
-    output._dev_data,     // C - one image per row
-    _out_size,            // M
-    _ld,                  // K (padded)
-    input._num_images,    // N
-    input._width,         // input_image_size
-    input.imageSize(),    // input_image_size_flat
-    input._num_images     // batch_size
-  );
+  if (_with_relu) {
+    Kernels::LinearGEMM<true><<<blocks, threads>>>(
+      _dev_data,            // A - weights, out x in
+      input._dev_data,      // B - TensorGEMM, gathered as one image per row
+      output._dev_data,     // C - one image per row
+      _out_size,            // M
+      _ld,                  // K (padded)
+      input._num_images,    // N
+      input._width,         // input_image_size
+      input.imageSize(),    // input_image_size_flat
+      input._num_images     // batch_size
+    );
+  }
+  else {
+    Kernels::LinearGEMM<false><<<blocks, threads>>>(
+      _dev_data,            // A - weights, out x in
+      input._dev_data,      // B - TensorGEMM, gathered as one image per row
+      output._dev_data,     // C - one image per row
+      _out_size,            // M
+      _ld,                  // K (padded)
+      input._num_images,    // N
+      input._width,         // input_image_size
+      input.imageSize(),    // input_image_size_flat
+      input._num_images     // batch_size
+    );
+  }
+
   cudaDeviceSynchronize();
 
   return output;
@@ -304,7 +339,9 @@ TensorGEMM Linear2D::operator()(TensorGEMM& input) {
   const int w = static_cast<int>(std::lround(std::sqrt(static_cast<double>(_out_size))));
   assert(w * w == _out_size);          // _out_size must be a perfect square for now
 
-  TensorGEMM output(input._num_images, w, 1);
+  // one image per row in a single channel row: no conv kernel writes this, so we don't
+  // need row padding
+  TensorGEMM output(input._num_images, w, 1, 1);
 
   // call the other overload
   this->operator()(input, output);
@@ -315,7 +352,7 @@ TensorGEMM Linear2D::operator()(TensorGEMM& input) {
 // Only the real pixels of each channel take part (m = P, not S), so the padding columns of
 // _gradient and the padded pixels of backward are never written: they keep whatever they held,
 // which is 0 for freshly allocated / ZeroGrad'ed buffers.
-void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output_deriv, TensorGEMM& backward) {
+void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv, TensorGEMM& backward) {
   const int S = input.imageSize();               // padded pixels per channel
   const int P = input._width * input._width;     // real pixels per channel
   const int N = input._num_images;
@@ -335,6 +372,9 @@ void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output_deriv, Tenso
   assert(backward._channels   == C);
   assert(backward._width      == input._width);
   assert(backward.imageSize() == S);
+
+  // undo the fused ReLU: zero the gradient wherever this layer's output was clamped
+  if (_with_relu) ReLUBackward(output, output_deriv);
 
   cublasHandle_t handle; cublasCreate(&handle);
   const float alpha = 1.0f, beta_acc = 1.0f, beta_zero = 0.0f;

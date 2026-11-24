@@ -31,13 +31,18 @@ struct TensorGEMM
   int _width;
   int _channels;
   int _image_size;
+  
+  // this member variable is a compromise. If we are convoluting, we need the number of
+  // rows (channels) to be padded to 128. otherwise, it should just be 1 row, since
+  // we are doing linear layers
+  int _row_pad;
 
   float* _host_data = nullptr;
   float* _dev_data = nullptr;
 
   // Constructors
   TensorGEMM() = delete;
-  TensorGEMM(int num_images, int width, int channels);
+  TensorGEMM(int num_images, int width, int channels, int row_pad=128);
   __host__ __device__ ~TensorGEMM() {} // this is to keep nvcc happy
   TensorGEMM(TensorGEMM&&) = default;
   TensorGEMM& operator=(TensorGEMM&& other);
@@ -46,21 +51,27 @@ struct TensorGEMM
   static TensorGEMM FromTensor(Tensor&);
   Tensor ToTensor();
 
+  // the number of rows we actually allocated
+  inline int rows() const { return PadToBoundary(_channels, _row_pad); }
+
   void Clear();
   void CopyToHost();
   void CopyToDevice();
   void RandomFill();
 
-  inline size_t totalSize() const { 
-    return _image_size * PadToBoundary(_channels, 128) * _num_images;
+  inline size_t totalSize() const {
+    return (size_t)_image_size * rows() * _num_images;
   }
+
+  // same shape and same row padding
+  inline TensorGEMM Like() const { return TensorGEMM(_num_images, _width, _channels, _row_pad); }
 
   inline int imageSize() { return _image_size; }
 };
 
 // put the constructors here
-inline TensorGEMM::TensorGEMM(int num_images, int width, int channels) :
-  _num_images(num_images), _width(width), _channels(channels)
+inline TensorGEMM::TensorGEMM(int num_images, int width, int channels, int row_pad) :
+  _num_images(num_images), _width(width), _channels(channels), _row_pad(row_pad)
 {
   assert(_num_images % 32 == 0);
 

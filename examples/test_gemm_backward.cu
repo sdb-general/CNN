@@ -230,7 +230,7 @@ int main() {
 
   // fill only channel 0 (the first num_images * imageSize floats) so the target's padded
   // channel rows stay zero, otherwise the loss kernel writes garbage into dy's padding
-  TensorGEMM target_gemm(batch_size, output_width, 1);
+  TensorGEMM target_gemm(batch_size, output_width, 1, 1);
   Utils::RandomFill(target_gemm._dev_data, batch_size * target_gemm.imageSize());
   Tensor target = ToReference(target_gemm);
   target.Resize(linear_out, 1, 1);
@@ -259,11 +259,11 @@ int main() {
   // ---- backward through the linear layer. Gradients accumulate, so start from zero ----
   linear_gemm.ZeroGrad();
   TensorGEMM dP_gemm(batch_size, pool_width, out_channels);     // shaped like pool_gemm
-  linear_gemm.Backward(pool_gemm, dy_gemm, dP_gemm);            // 128 channels -> strided batched
+  linear_gemm.Backward(pool_gemm, y_gemm, dy_gemm, dP_gemm);    // 128 channels -> strided batched
 
   linear.ZeroGrad();
   Tensor dP(batch_size, linear_in, 1, 1, true, false);
-  linear.Backward(pool, dy, dP);
+  linear.Backward(pool, y, dy, dP);
   cudaDeviceSynchronize();
 
   // back to image shape for the pool
