@@ -555,4 +555,64 @@ Convolution2DGEMMBackProp(
   StoreCTile<false>(threadResults, dX, ld_c, output_row_group, output_col_group);
 }
 
+// Bias gradient: db[m] = sum of dY[m][k] over every real (image, pixel) slot k.
+// One block per row of dY (output channel). Rows past out_channels write 0, so the
+// padding of db stays clean. Launch with _M blocks of 256 threads.
+// 
+// Bias is one value per output channel, so we need to sum-reduction over all the images
+// and over all the pixels of those images, to get one number per channel
+__global__ void
+Convolution2DGEMMBiasGradient(
+  const float* __restrict__ dY,   // TensorGEMM, out_channels rows, row stride out_slot * batch_size
+  float*       __restrict__ db,   // _M floats
+  int out_channels,               // real rows
+  int out_slot,                   // pad(out_width^2, 4)
+  int out_pixels,                 // out_width^2
+  int batch_size
+) {
+  const unsigned m = blockIdx.x;
+
+  // padded rows: nothing to sum, but write the zero. m is the same for the whole
+  // block, so the early return can't strand anyone at the __syncthreads below
+  if (m >= (unsigned)out_channels) {
+    if (threadIdx.x == 0) db[m] = 0.0f;
+    return;
+  }
+
+  const unsigned ld   = out_slot * batch_size;   // row stride of dY
+  const float4*  row  = reinterpret_cast<const float4*>( dY + (size_t)m * ld );
+
+  // each thread sums a strided set of float4s. out_slot and every float4's first column are
+  // both multiples of 4, so all 4 values of a float4 belong to the same image
+  float sum = 0.0f;
+  for (unsigned v = threadIdx.x; v < ld / 4; v += blockDim.x) {
+    const float4   d     = row[v];
+    const unsigned pixel = (4 * v) % out_slot;
+    sum += (pixel + 0 < (unsigned)out_pixels) ? d.x : 0.0f;
+    sum += (pixel + 1 < (unsigned)out_pixels) ? d.y : 0.0f;
+    sum += (pixel + 2 < (unsigned)out_pixels) ? d.z : 0.0f;
+    sum += (pixel + 3 < (unsigned)out_pixels) ? d.w : 0.0f;
+  }
+
+  // reduce within each warp...
+  #pragma unroll
+  for (int offset = 16; offset > 0; offset /= 2)
+    sum += __shfl_down_sync(0xffffffff, sum, offset);
+
+  // ...then across the warps
+  __shared__ float warp_sums[32];
+  const unsigned lane = threadIdx.x % 32;
+  const unsigned warp = threadIdx.x / 32;
+  if (lane == 0) warp_sums[warp] = sum;
+  __syncthreads();
+
+  if (warp == 0) {
+    sum = (lane < blockDim.x / 32) ? warp_sums[lane] : 0.0f;
+    #pragma unroll
+    for (int offset = 16; offset > 0; offset /= 2)
+      sum += __shfl_down_sync(0xffffffff, sum, offset);
+    if (lane == 0) db[m] = sum;
+  }
+}
+
 } // namespace Kernels

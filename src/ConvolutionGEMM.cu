@@ -310,13 +310,12 @@ void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& inpu
   cudaDeviceSynchronize();
 }
 
-// Full backward pass: undo the fused ReLU (if any), then both GEMMs. Masking is
-// idempotent, so a caller that already masked output_deriv gets the same result
 void Convolution2DGEMM::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
                                  float* gradient, TensorGEMM& input_deriv) {
   if (_with_relu) ReLUBackward(output, output_deriv);
 
   WeightGradient(input, output_deriv, gradient);
+  BiasGradient  (output_deriv);
   InputGradient (output_deriv, input_deriv);
 }
 
@@ -332,3 +331,27 @@ void Convolution2DGEMM::RandomFillBias() {
 void Convolution2DGEMM::ZeroBias() {
   cudaMemset( _bias, 0, biasSize() * sizeof(float) );
 }
+
+// Bias gradient. output_deriv is dL/dY (relu-masked if the layer has one).
+// Writes every entry of _bias_gradient, including the padding (as zeros)
+void Convolution2DGEMM::BiasGradient(TensorGEMM& output_deriv) {
+  assert(output_deriv._channels   == _out_channels);
+  assert(output_deriv._width      == _output_tensor_width);
+  assert(output_deriv.imageSize() == _N);
+
+  // one block per entry of _bias_gradient, padded rows included. The kernel's
+  // final reduction assumes at most 32 warps, i.e. blockDim.x <= 1024
+  dim3 blocks( _M, 1, 1 );
+  dim3 threads( 256, 1, 1 );
+
+  Kernels::Convolution2DGEMMBiasGradient<<<blocks, threads>>>(
+    output_deriv._dev_data,                         // dY - already masked
+    _bias_gradient,                                 // db - _M floats
+    _out_channels,                                  // out_channels - real rows
+    _N,                                             // out_slot     - pad(out_width^2, 4)
+    _output_tensor_width * _output_tensor_width,    // out_pixels
+    output_deriv._num_images                        // batch_size
+  );
+  cudaDeviceSynchronize();
+}
+

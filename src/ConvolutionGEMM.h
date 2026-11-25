@@ -60,6 +60,10 @@ struct Convolution2DGEMM {
   // dW = dY x im2col(X)^T. gradient must hold totalSize() floats (same layout as _dev_data)
   void WeightGradient( TensorGEMM& input, TensorGEMM& output_deriv, float* gradient );
 
+  // db = sum of dY over every real (image, pixel), written to _bias_gradient (all _M
+  // entries, padding as zeros). output_deriv must already be relu-masked
+  void BiasGradient( TensorGEMM& output_deriv );
+
   // rebuild _backprop_weights from the current _dev_data
   void ShuffleWeights();
 
