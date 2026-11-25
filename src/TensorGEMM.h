@@ -66,7 +66,7 @@ struct TensorGEMM
   // same shape and same row padding
   inline TensorGEMM Like() const { return TensorGEMM(_num_images, _width, _channels, _row_pad); }
 
-  inline int imageSize() { return _image_size; }
+  inline int imageSize() const { return _image_size; }
 };
 
 // put the constructors here

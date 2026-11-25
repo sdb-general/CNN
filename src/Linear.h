@@ -68,7 +68,16 @@ struct Linear2D{
   // output_deriv is masked in place with it before the gradients are computed
   void Backward(const Tensor& input, const Tensor& output, Tensor& output_deriv, Tensor& backward);
   void Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv, TensorGEMM& backward);
-  void ZeroGrad() const { cudaMemset( _gradient, 0, totalSizePadded() * sizeof(float) ); }
+
+  // db += sum over images of dY, into _bias_gradient. output_deriv must already be relu-masked.
+  // TensorGEMM only: the Tensor path has no bias
+  void BiasGradient(const TensorGEMM& output_deriv);
+
+  // both gradients accumulate, so clear them between steps
+  void ZeroGrad() const {
+    cudaMemset( _gradient,      0, totalSizePadded() * sizeof(float) );
+    cudaMemset( _bias_gradient, 0, biasSize()        * sizeof(float) );
+  }
 
   // true when no column is padding, i.e. the weights are a plain out x _in_size matrix
   inline bool isPacked() const { return _ld == _in_size; }

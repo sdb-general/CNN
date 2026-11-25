@@ -3,7 +3,8 @@ Dump a two-layer convolution reference, plus two linear layers on top, for
 examples/test_conv_reference.cu.
 
     x -> conv1 (+bias) -> relu -> y1 -> conv2 (+bias) -> relu -> y2
-    y2 -> flatten -> lin1 (+bias) -> relu -> z1 -> lin2 (+bias) -> z2     (forward only)
+    y2 -> flatten -> lin1 (+bias) -> relu -> z1 -> lin2 (+bias) -> z2
+    (the linear part is its own graph, fed a detached y2, backward from a random dZ2)
 
 The backward pass starts from a random dY2 (no loss function, so there are no
 reduction scale factors to match). Everything runs in float64 on the CPU, so the
@@ -66,12 +67,18 @@ def main():
   dY2 = torch.randn_like(y2)
   y2.backward(gradient=dY2)
 
-  # ---- linear layers, forward only for now. Fed the (detached) reference y2 ----
+  # ---- linear layers: a separate graph, fed a detached copy of the reference y2 ----
   lin1 = nn.Linear(y2[0].numel(), LIN1_OUT, bias=True).double()
   lin2 = nn.Linear(LIN1_OUT,      LIN2_OUT, bias=True).double()
-  with torch.no_grad():
-    z1 = F.relu(lin1(y2.flatten(1)))   # flatten(1) is [C, H, W] order, the same as the C++ weight layout
-    z2 = lin2(z1)
+
+  yL = y2.detach().requires_grad_()   # its own leaf: yL.grad is the passback out of lin1
+  z1 = F.relu(lin1(yL.flatten(1)))    # flatten(1) is [C, H, W] order, the same as the C++ weight layout
+  z1.retain_grad()                    # keep dL/dz1: the passback out of lin2
+  z2 = lin2(z1)
+
+  # drawn after the linear layers are built, so their weights don't change
+  dZ2 = torch.randn_like(z2)
+  z2.backward(gradient=dZ2)
 
   tensors = {
     # inputs to the C++ side
@@ -90,13 +97,21 @@ def main():
     "db1": conv1.bias.grad,
     "dw2": conv2.weight.grad,
     "db2": conv2.bias.grad,
-    # linear layers, forward only
+    # linear layers: inputs to the C++ side
     "lw1": lin1.weight,
     "lb1": lin1.bias,
     "lw2": lin2.weight,
     "lb2": lin2.bias,
+    "dZ2": dZ2,
+    # linear layers: expected results
     "z1":  z1,
     "z2":  z2,
+    "dZ1": z1.grad,           # passback out of lin2 (gradient w.r.t. z1, before lin1's relu mask)
+    "dYL": yL.grad,           # passback out of lin1, shaped like y2
+    "ldw1": lin1.weight.grad,
+    "ldb1": lin1.bias.grad,
+    "ldw2": lin2.weight.grad,
+    "ldb2": lin2.bias.grad,
   }
 
   for name, tensor in tensors.items():

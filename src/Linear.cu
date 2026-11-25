@@ -149,6 +149,37 @@ __global__ void BiasReLU(float* __restrict__ Y, const float* __restrict__ bias, 
   y = out;
 }
 
+// db[m] += sum over images of dY[n][m]. dY is a 1-channel TensorGEMM: num_images rows of
+// ld = pad4(out) floats. One thread per group of 4 features, looping down the images: in
+// each iteration neighbouring threads read neighbouring float4s of the same row, so the
+// loads are coalesced, and every thread owns its 4 outputs, so there's no reduction.
+// dY's padding is zero, so the padded entries of db get += 0 and stay zero
+__global__ void LinearBiasGradient(
+  const float* __restrict__ dY,
+  float*       __restrict__ db,     // ld floats
+  const unsigned ld,
+  const unsigned num_images
+) {
+  const unsigned m = 4 * (blockIdx.x * blockDim.x + threadIdx.x);   // first of this thread's 4 features
+  if (m >= ld) return;                                              // ld % 4 == 0, no partial group
+
+  float4 sum = make_float4(0.0f, 0.0f, 0.0f, 0.0f);
+  for (unsigned n = 0; n < num_images; n++) {
+    const float4 d = *reinterpret_cast<const float4*>( dY + (size_t)n * ld + m );
+    sum.x += d.x;
+    sum.y += d.y;
+    sum.z += d.z;
+    sum.w += d.w;
+  }
+
+  // accumulate, like the weight gradient (cuBLAS beta = 1)
+  float4& acc = *reinterpret_cast<float4*>( db + m );
+  acc.x += sum.x;
+  acc.y += sum.y;
+  acc.z += sum.z;
+  acc.w += sum.w;
+}
+
 }
 
 // bias (+ relu) over a 1-channel TensorGEMM written by cuBLAS. Only row 0 holds data, so
@@ -441,6 +472,8 @@ void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM&
   // undo the fused ReLU: zero the gradient wherever this layer's output was clamped
   if (_with_relu) ReLUBackward(output, output_deriv);
 
+  BiasGradient(output_deriv);
+
   cublasHandle_t handle; cublasCreate(&handle);
   const float alpha = 1.0f, beta_acc = 1.0f, beta_zero = 0.0f;
 
@@ -465,4 +498,25 @@ void Linear2D::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM&
     C);
 
   cublasDestroy(handle);
+}
+
+// db += sum over images of dY. output_deriv must already be relu-masked. Accumulates into
+// _bias_gradient like _gradient does, so ZeroGrad() between steps
+void Linear2D::BiasGradient(const TensorGEMM& output_deriv) {
+  const unsigned ld = output_deriv.imageSize();
+  assert(output_deriv._channels == 1);
+  assert(ld == biasSize());           // pad4(_out_size), so ld % 4 == 0
+
+  const unsigned threads_per_block = 256;
+  const unsigned num_vec4 = ld / 4;
+  dim3 blocks( (num_vec4 + threads_per_block - 1) / threads_per_block, 1, 1 );
+  dim3 threads( threads_per_block, 1, 1 );
+
+  Kernels::LinearBiasGradient<<<blocks, threads>>>(
+    output_deriv._dev_data,          // dY - already masked
+    _bias_gradient,                  // db - biasSize() floats
+    ld,                              // row stride of dY, one image per row
+    output_deriv._num_images         // rows to sum
+  );
+  cudaDeviceSynchronize();
 }

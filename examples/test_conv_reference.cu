@@ -16,7 +16,7 @@
   scripts/conv_reference.py:
 
       x -> conv1 (+bias) -> relu -> y1 -> conv2 (+bias) -> relu -> y2,  backward from a random dY2
-      y2 -> lin1 (+bias) -> relu -> z1 -> lin2 (+bias) -> z2,           forward only
+      y2 -> lin1 (+bias) -> relu -> z1 -> lin2 (+bias) -> z2,           backward from a random dZ2
 
   Generate the data first, from the repo root:
       python scripts/conv_reference.py
@@ -192,6 +192,43 @@ bool CheckPadding(const char* label, TensorGEMM& g) {
   return zero;
 }
 
+// _gradient is _out_size rows of _ld: _in_channels blocks of _in_stride, the first _in_pixels
+// of each real. ref is [out, in_channels * in_pixels]. Also checks the padding columns are zero
+bool CompareLinearWeightGradient(const char* label, const Linear2D& lin, const std::vector<float>& ref) {
+  std::vector<float> g(lin.totalSizePadded());
+  cudaMemcpy(g.data(), lin._gradient, g.size()*sizeof(float), cudaMemcpyDeviceToHost);
+
+  std::vector<float> real(lin.totalSize());
+  bool padding_zero = true;
+  for (size_t o=0; o<(size_t)lin._out_size; o++)
+    for (size_t c=0; c<(size_t)lin._in_channels; c++)
+      for (size_t p=0; p<(size_t)lin._in_stride; p++) {
+        const float v = g[ o*lin._ld + c*lin._in_stride + p ];
+        if (p < (size_t)lin._in_pixels) real[ o*lin._in_size + c*lin._in_pixels + p ] = v;
+        else padding_zero &= (v == 0.0f);
+      }
+
+  const bool match = CompareValues(label, real, ref);
+  if (!padding_zero) std::cout << label << ": FAIL  (non-zero values in the padding)\n";
+  return match and padding_zero;
+}
+
+// _bias_gradient holds biasSize() = pad4(out) floats: the first _out_size are real, ref is [out].
+// Also checks that the padded entries are zero
+bool CompareLinearBiasGradient(const char* label, const Linear2D& lin, const std::vector<float>& ref) {
+  std::vector<float> g(lin.biasSize());
+  cudaMemcpy(g.data(), lin._bias_gradient, g.size()*sizeof(float), cudaMemcpyDeviceToHost);
+
+  const std::vector<float> real(g.begin(), g.begin() + lin._out_size);
+
+  bool padding_zero = true;
+  for (size_t m=lin._out_size; m<g.size(); m++) padding_zero &= (g[m] == 0.0f);
+
+  const bool match = CompareValues(label, real, ref);
+  if (!padding_zero) std::cout << label << ": FAIL  (non-zero values in the padding)\n";
+  return match and padding_zero;
+}
+
 int main(int argc, char** argv) {
   static_assert(batch_size % 32 == 0, "TensorGEMM requires this");
   static_assert(mid_channels % 128 == 0 and out_channels % 128 == 0, "M must be a whole number of block tiles");
@@ -292,6 +329,32 @@ int main(int argc, char** argv) {
   match &= CompareTensor("forward  linear 2 (cuBLAS + bias)", z2, LoadBin(dir, "z2", batch_size * lin2_out));
   match &= CheckPadding ("forward  linear 2 padding", z2);
 
+  // ---- linear backward, lin2: fed the reference dZ2. No relu, so z2 isn't read ----
+  TensorGEMM dZ2(batch_size, lin2_out_width, 1, 1);
+  UploadNCHW(LoadBin(dir, "dZ2", batch_size * lin2_out), dZ2);
+
+  TensorGEMM dZ1(batch_size, lin1_out_width, 1, 1);
+  lin2.ZeroGrad();                               // both gradients accumulate
+  lin2.Backward(z1_in, z2, dZ2, dZ1);            // dW, db and the passback
+
+  const std::vector<float> dZ1_ref = LoadBin(dir, "dZ1", batch_size * lin1_out);
+  match &= CompareLinearWeightGradient("weights  linear 2", lin2, LoadBin(dir, "ldw2", (size_t)lin2_out * lin1_out));
+  match &= CompareLinearBiasGradient  ("bias     linear 2", lin2, LoadBin(dir, "ldb2", lin2_out));
+  match &= CompareTensor              ("passback linear 2 -> 1", dZ1, dZ1_ref);
+
+  // ---- linear backward, lin1: fed the reference z1 (for the relu mask) and the reference dZ1 ----
+  TensorGEMM dZ1_in(batch_size, lin1_out_width, 1, 1);
+  UploadNCHW(dZ1_ref, dZ1_in);
+
+  TensorGEMM dYL(batch_size, conv2_width, out_channels);   // shaped like lin1's input, y2
+  lin1.ZeroGrad();
+  lin1.Backward(y2_in, z1_in, dZ1_in, dYL);      // masks dZ1 with z1, then dW, db and the passback
+
+  match &= CompareLinearWeightGradient("weights  linear 1", lin1, LoadBin(dir, "ldw1", (size_t)lin1_out * out_channels * pixels2));
+  match &= CompareLinearBiasGradient  ("bias     linear 1", lin1, LoadBin(dir, "ldb1", lin1_out));
+  match &= CompareTensor              ("passback linear 1", dYL, LoadBin(dir, "dYL", batch_size * out_channels * pixels2));
+  match &= CheckPadding               ("passback linear 1 padding", dYL);
+
   std::cout << (match ? "PASS" : "FAIL") << "\n";
 
   conv1.Clear();
@@ -310,6 +373,10 @@ int main(int argc, char** argv) {
   z1.Clear();
   z1_in.Clear();
   z2.Clear();
+  dZ2.Clear();
+  dZ1.Clear();
+  dZ1_in.Clear();
+  dYL.Clear();
   cudaFree(dw1);
   cudaFree(dw2);
 
