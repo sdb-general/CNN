@@ -376,7 +376,8 @@ Convolution2DGEMMGradient(
     __syncthreads();
   }
 
-  // Write back to dW. Same layout as the GEMM weights: M rows, dW_row_stride cols.
+  // Accumulate into dW (dW += ..., ZeroGrad() between steps). Same layout as the GEMM
+  // weights: M rows, dW_row_stride cols.
   // Rows are padded to 128 in the allocation, so every row in this block exixts.
   // Cols are only padded to 8, so the last block in x may hang off the end
   //
@@ -393,11 +394,15 @@ Convolution2DGEMMGradient(
     for (unsigned idy=0; idy<TM; idy++) {
       #pragma unroll
       for (unsigned idx=0; idx<TN; idx+=4) {
-        *reinterpret_cast<float4*>( dW_thread + idy * dW_row_stride + idx ) = make_float4(
-          threadResults[ TN*idy + idx + 0 ],
-          threadResults[ TN*idy + idx + 1 ],
-          threadResults[ TN*idy + idx + 2 ],
-          threadResults[ TN*idy + idx + 3 ]
+        // read-modify-write: every element is owned by exactly one thread, so no atomics.
+        // Padded rows/cols get += 0, so they stay zero
+        float4& dst = *reinterpret_cast<float4*>( dW_thread + idy * dW_row_stride + idx );
+        const float4 acc = dst;
+        dst = make_float4(
+          acc.x + threadResults[ TN*idy + idx + 0 ],
+          acc.y + threadResults[ TN*idy + idx + 1 ],
+          acc.z + threadResults[ TN*idy + idx + 2 ],
+          acc.w + threadResults[ TN*idy + idx + 3 ]
         );
       }
     }
@@ -555,9 +560,9 @@ Convolution2DGEMMBackProp(
   StoreCTile<false>(threadResults, dX, ld_c, output_row_group, output_col_group);
 }
 
-// Bias gradient: db[m] = sum of dY[m][k] over every real (image, pixel) slot k.
-// One block per row of dY (output channel). Rows past out_channels write 0, so the
-// padding of db stays clean. Launch with _M blocks of 256 threads.
+// Bias gradient: db[m] += sum of dY[m][k] over every real (image, pixel) slot k.
+// One block per row of dY (output channel). Rows past out_channels are never written,
+// so the padding of db stays zero. Launch with _M blocks of 256 threads.
 // 
 // Bias is one value per output channel, so we need to sum-reduction over all the images
 // and over all the pixels of those images, to get one number per channel
@@ -572,12 +577,10 @@ Convolution2DGEMMBiasGradient(
 ) {
   const unsigned m = blockIdx.x;
 
-  // padded rows: nothing to sum, but write the zero. m is the same for the whole
-  // block, so the early return can't strand anyone at the __syncthreads below
-  if (m >= (unsigned)out_channels) {
-    if (threadIdx.x == 0) db[m] = 0.0f;
-    return;
-  }
+  // padded rows: nothing to sum, and accumulating zero changes nothing, so leave them
+  // alone. m is the same for the whole block, so the early return can't strand anyone
+  // at the __syncthreads below
+  if (m >= (unsigned)out_channels) return;
 
   const unsigned ld   = out_slot * batch_size;   // row stride of dY
   const float4*  row  = reinterpret_cast<const float4*>( dY + (size_t)m * ld );
@@ -611,7 +614,7 @@ Convolution2DGEMMBiasGradient(
     #pragma unroll
     for (int offset = 16; offset > 0; offset /= 2)
       sum += __shfl_down_sync(0xffffffff, sum, offset);
-    if (lane == 0) db[m] = sum;
+    if (lane == 0) db[m] += sum;   // accumulate, like dW
   }
 }
 

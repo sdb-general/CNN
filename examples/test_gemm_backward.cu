@@ -289,15 +289,12 @@ int main() {
   TensorGEMM dY1_gemm(batch_size, conv1_width, mid_channels);
   ToGEMM(dY1, dY1_gemm);
 
-  float* grad2_gemm = Utils::GetDeviceArray<float>( conv2_gemm.totalSize() );
-  float* grad1_gemm = Utils::GetDeviceArray<float>( conv1_gemm.totalSize() );
+  // the layers own their gradients, which accumulate: start from zero
+  conv2_gemm.ZeroGrad();
+  conv1_gemm.ZeroGrad();
 
-  // fill with junk first, so the padding check proves the kernel writes the zeros
-  Utils::RandomFill(grad2_gemm, conv2_gemm.totalSize());
-  Utils::RandomFill(grad1_gemm, conv1_gemm.totalSize());
-
-  conv2_gemm.WeightGradient(out1_gemm,  dY2_gemm, grad2_gemm);
-  conv1_gemm.WeightGradient(input_gemm, dY1_gemm, grad1_gemm);
+  conv2_gemm.WeightGradient(out1_gemm,  dY2_gemm);
+  conv1_gemm.WeightGradient(input_gemm, dY1_gemm);
 
   // ---- compare, in the order things were computed, so a failure says where it started ----
   // argmaxes are integer indices: identical inputs mean any mismatch is >= 1 and fails
@@ -315,8 +312,8 @@ int main() {
   match &= PaddingIsZero  ("linear passback padding",  dP_gemm);
   match &= CompareTensors ("pool passback",            dY2_gemm,    dY2);
   match &= PaddingIsZero  ("pool passback padding",    dY2_gemm);
-  match &= CompareGradient("gradient layer 2",         conv2_gemm, grad2_gemm, grad2);
-  match &= CompareGradient("gradient layer 1",         conv1_gemm, grad1_gemm, grad1);
+  match &= CompareGradient("gradient layer 2",         conv2_gemm, conv2_gemm._gradient, grad2);
+  match &= CompareGradient("gradient layer 1",         conv1_gemm, conv1_gemm._gradient, grad1);
   std::cout << (match ? "PASS" : "FAIL") << "\n";
 
   conv1.Clear();
@@ -351,8 +348,6 @@ int main() {
   dY1.Clear();
   dX.Clear();
   dY1_gemm.Clear();
-  cudaFree(grad1_gemm);
-  cudaFree(grad2_gemm);
 
   return match ? 0 : 1;
 }

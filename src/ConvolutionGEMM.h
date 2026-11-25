@@ -26,6 +26,9 @@ struct Convolution2DGEMM {
 
   float* _dev_data;
 
+  // dL/dW, same layout as _dev_data (_M x _K, padding zero). Accumulates: ZeroGrad() between steps
+  float* _gradient = nullptr;
+
   // one bias per output channel, padded to _M with zeros, so every 128-row tile has an
   // entry for each row it writes, and the padded output rows stay exactly zero
   float* _bias = nullptr;
@@ -57,12 +60,18 @@ struct Convolution2DGEMM {
   void operator()( Tensor&, TensorGEMM& );
   void operator()( TensorGEMM&, TensorGEMM& );
 
-  // dW = dY x im2col(X)^T. gradient must hold totalSize() floats (same layout as _dev_data)
-  void WeightGradient( TensorGEMM& input, TensorGEMM& output_deriv, float* gradient );
+  // _gradient += dY x im2col(X)^T
+  void WeightGradient( TensorGEMM& input, TensorGEMM& output_deriv );
 
-  // db = sum of dY over every real (image, pixel), written to _bias_gradient (all _M
-  // entries, padding as zeros). output_deriv must already be relu-masked
+  // _bias_gradient += sum of dY over every real (image, pixel). The padding is never
+  // written, so it stays zero. output_deriv must already be relu-masked
   void BiasGradient( TensorGEMM& output_deriv );
+
+  // both parameter gradients accumulate, so clear them between steps
+  void ZeroGrad() const {
+    cudaMemset( _gradient,      0, totalSize() * sizeof(float) );
+    cudaMemset( _bias_gradient, 0, biasSize()  * sizeof(float) );
+  }
 
   // rebuild _backprop_weights from the current _dev_data
   void ShuffleWeights();
@@ -75,8 +84,10 @@ struct Convolution2DGEMM {
   // when the layer has a fused ReLU, output_deriv is masked in place with it first, so the
   // weight gradient and the passback both see the masked gradient. WeightGradient and
   // InputGradient stay pure GEMMs, so they can still be called (and tested) on their own.
+  // The parameter gradients accumulate into _gradient / _bias_gradient; input_deriv is
+  // overwritten.
   void Backward( TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
-                 float* gradient, TensorGEMM& input_deriv );
+                 TensorGEMM& input_deriv );
 
   // Slight red herring.
   inline size_t totalSize() const { return _M*_K; };
@@ -85,6 +96,7 @@ struct Convolution2DGEMM {
 
   void Clear() {
     if (_dev_data)         cudaFree(_dev_data);
+    if (_gradient)         cudaFree(_gradient);
     if (_backprop_weights) cudaFree(_backprop_weights);
     if (_bias)             cudaFree(_bias);
     if (_bias_gradient)    cudaFree(_bias_gradient);

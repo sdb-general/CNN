@@ -159,32 +159,31 @@ int main() {
   Tensor dX  = conv1.Backward(input, dY1, grad1);   // passback out of layer 1
 
   // ---- backward, GEMM ----
-  float* grad2_gemm = Utils::GetDeviceArray<float>( conv2_gemm.totalSize() );
-  float* grad1_gemm = Utils::GetDeviceArray<float>( conv1_gemm.totalSize() );
+  // the layers own their weight gradients, which accumulate: start from zero
+  conv2_gemm.ZeroGrad();
+  conv1_gemm.ZeroGrad();
 
   // pre-allocate the passbacks so they can be filled with junk: the padding
   // checks then prove the kernels write the zeros, rather than inheriting them
   TensorGEMM dY1_gemm(batch_size, conv1_width, mid_channels);
   TensorGEMM dX_gemm (batch_size, tensor_size, in_channels);
 
-  Utils::RandomFill(grad2_gemm,         conv2_gemm.totalSize());
-  Utils::RandomFill(grad1_gemm,         conv1_gemm.totalSize());
   Utils::RandomFill(dY1_gemm._dev_data, dY1_gemm.totalSize());
   Utils::RandomFill(dX_gemm._dev_data,  dX_gemm.totalSize());
 
-  conv2_gemm.WeightGradient(out1_gemm,  dY2_gemm, grad2_gemm);
+  conv2_gemm.WeightGradient(out1_gemm,  dY2_gemm);
   conv2_gemm.InputGradient (dY2_gemm,   dY1_gemm);              // passback from layer 2 into layer 1
-  conv1_gemm.WeightGradient(input_gemm, dY1_gemm, grad1_gemm);
+  conv1_gemm.WeightGradient(input_gemm, dY1_gemm);
   conv1_gemm.InputGradient (dY1_gemm,   dX_gemm);               // passback out of layer 1
 
   // ---- compare, in data-flow order, so the first FAIL is the first broken step ----
   bool match = true;
   match &= CompareTensor  ("forward  layer 1",          out1_gemm, out1);
   match &= CompareTensor  ("forward  layer 2",          out2_gemm, out2);
-  match &= CompareGradient("weights  layer 2",          conv2_gemm, grad2_gemm, grad2);
+  match &= CompareGradient("weights  layer 2",          conv2_gemm, conv2_gemm._gradient, grad2);
   match &= CompareTensor  ("passback layer 2 -> 1",     dY1_gemm, dY1);
   match &= CheckPadding   ("passback layer 2 padding",  dY1_gemm);
-  match &= CompareGradient("weights  layer 1",          conv1_gemm, grad1_gemm, grad1);
+  match &= CompareGradient("weights  layer 1",          conv1_gemm, conv1_gemm._gradient, grad1);
   match &= CompareTensor  ("passback layer 1",          dX_gemm, dX);
   match &= CheckPadding   ("passback layer 1 padding",  dX_gemm);
   std::cout << (match ? "PASS" : "FAIL") << "\n";
@@ -207,8 +206,6 @@ int main() {
   dX.Clear();
   dY1_gemm.Clear();
   dX_gemm.Clear();
-  cudaFree(grad1_gemm);
-  cudaFree(grad2_gemm);
 
   return match ? 0 : 1;
 }

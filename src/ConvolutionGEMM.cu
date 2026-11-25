@@ -24,7 +24,9 @@ Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, i
   // we need to populate this. Worry about that later.
   _dev_data = Utils::GetDeviceArray<float>( totalSize() );
 
-  // zeroed by GetDeviceArray: a fresh layer has no bias, and the padding starts at zero
+  // zeroed by GetDeviceArray: a fresh layer has no bias, the gradients start cleared,
+  // and all the padding starts at zero
+  _gradient      = Utils::GetDeviceArray<float>( totalSize() );
   _bias          = Utils::GetDeviceArray<float>( biasSize() );
   _bias_gradient = Utils::GetDeviceArray<float>( biasSize() );
 
@@ -193,15 +195,15 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
 
 // Weight gradient. input is the TensorGEMM that went into the forward pass,
 // output_deriv is dL/dY in the same layout as the forward output.
-// Writes every element of gradient, including the padded rows/cols, so it
-// doesn't need clearing beforehand.
+// Accumulates into _gradient (dW += ...), so ZeroGrad() between steps. The padded
+// rows/cols get += 0, so they stay zero.
 //
 // Careful with naming: in this class _K is the padded tap count and _N is the
 // output slot size. In the gradient GEMM those swap roles: taps are N (cols of dW)
 // and output slots * batch are K (the summed dimension).
 //
 // And yeah, claude wrote the comment
-void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_deriv, float* gradient) {
+void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_deriv) {
   constexpr unsigned BM = 64;
   constexpr unsigned BN = 64;
   constexpr unsigned BK = 8;
@@ -225,7 +227,7 @@ void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_der
   Kernels::Convolution2DGEMMGradient<BM, BN, BK><<<blocks, threads>>>(
     input._dev_data,                  // X  - forward input (gathered from)
     output_deriv._dev_data,           // dY - plain load, already M x K
-    gradient,                         // dW - same layout as the weights
+    _gradient,                        // dW - same layout as the weights, accumulated into
     _out_channels,                    // out_channels  - real M
     _size * _size * _in_channels,     // N             - real tap count
     _K,                               // dW_row_stride - padded tap count
@@ -311,10 +313,10 @@ void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& inpu
 }
 
 void Convolution2DGEMM::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
-                                 float* gradient, TensorGEMM& input_deriv) {
+                                 TensorGEMM& input_deriv) {
   if (_with_relu) ReLUBackward(output, output_deriv);
 
-  WeightGradient(input, output_deriv, gradient);
+  WeightGradient(input, output_deriv);
   BiasGradient  (output_deriv);
   InputGradient (output_deriv, input_deriv);
 }
@@ -333,13 +335,13 @@ void Convolution2DGEMM::ZeroBias() {
 }
 
 // Bias gradient. output_deriv is dL/dY (relu-masked if the layer has one).
-// Writes every entry of _bias_gradient, including the padding (as zeros)
+// Accumulates into _bias_gradient, so ZeroGrad() between steps. The padding is never written
 void Convolution2DGEMM::BiasGradient(TensorGEMM& output_deriv) {
   assert(output_deriv._channels   == _out_channels);
   assert(output_deriv._width      == _output_tensor_width);
   assert(output_deriv.imageSize() == _N);
 
-  // one block per entry of _bias_gradient, padded rows included. The kernel's
+  // one block per entry of _bias_gradient (padded rows return straight away). The kernel's
   // final reduction assumes at most 32 warps, i.e. blockDim.x <= 1024
   dim3 blocks( _M, 1, 1 );
   dim3 threads( 256, 1, 1 );

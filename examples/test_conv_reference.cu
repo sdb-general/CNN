@@ -275,15 +275,12 @@ int main(int argc, char** argv) {
   UploadNCHW(LoadBin(dir, "dY2", batch_size * out_channels * pixels2), dY2);
 
   TensorGEMM dY1(batch_size, conv1_width, mid_channels);
-  float* dw2 = Utils::GetDeviceArray<float>( conv2.totalSize() );
 
-  // junk in the bias gradient, so the padding check proves the kernel writes the zeros
-  Utils::RandomFill(conv2._bias_gradient, conv2.biasSize());
-
-  conv2.Backward(y1_in, y2_in, dY2, dw2, dY1);   // masks dY2 with y2, then dW, db and the passback
+  conv2.ZeroGrad();                              // both parameter gradients accumulate
+  conv2.Backward(y1_in, y2_in, dY2, dY1);        // masks dY2 with y2, then dW, db and the passback
 
   const std::vector<float> dY1_ref = LoadBin(dir, "dY1", batch_size * mid_channels * pixels1);
-  match &= CompareWeightGradient("weights  layer 2", conv2, dw2, LoadBin(dir, "dw2", out_channels * mid_channels * F2));
+  match &= CompareWeightGradient("weights  layer 2", conv2, conv2._gradient, LoadBin(dir, "dw2", out_channels * mid_channels * F2));
   match &= CompareBiasGradient  ("bias     layer 2", conv2,      LoadBin(dir, "db2", out_channels));
   match &= CompareTensor        ("passback layer 2 -> 1", dY1, dY1_ref);
 
@@ -292,13 +289,11 @@ int main(int argc, char** argv) {
   UploadNCHW(dY1_ref, dY1_in);
 
   TensorGEMM dX(batch_size, tensor_size, in_channels);
-  float* dw1 = Utils::GetDeviceArray<float>( conv1.totalSize() );
 
-  Utils::RandomFill(conv1._bias_gradient, conv1.biasSize());
+  conv1.ZeroGrad();
+  conv1.Backward(x, y1_in, dY1_in, dX);           // masks dY1 with y1, then dW, db and the passback
 
-  conv1.Backward(x, y1_in, dY1_in, dw1, dX);      // masks dY1 with y1, then dW, db and the passback
-
-  match &= CompareWeightGradient("weights  layer 1", conv1, dw1, LoadBin(dir, "dw1", mid_channels * in_channels * F2));
+  match &= CompareWeightGradient("weights  layer 1", conv1, conv1._gradient, LoadBin(dir, "dw1", mid_channels * in_channels * F2));
   match &= CompareBiasGradient  ("bias     layer 1", conv1,      LoadBin(dir, "db1", mid_channels));
   match &= CompareTensor        ("passback layer 1", dX, LoadBin(dir, "dX", batch_size * in_channels * pixels0));
 
@@ -377,8 +372,6 @@ int main(int argc, char** argv) {
   dZ1.Clear();
   dZ1_in.Clear();
   dYL.Clear();
-  cudaFree(dw1);
-  cudaFree(dw2);
 
   return match ? 0 : 1;
 }
