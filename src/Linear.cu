@@ -18,6 +18,7 @@ __global__ void LinearGEMM(
   float* __restrict__ A,
   float* __restrict__ B,
   float* __restrict__ C,
+  const float* __restrict__ bias,   // pad4(M) floats, padding zero
   int M, int K, int N,
   int input_image_size,
   int input_image_size_flat,
@@ -106,7 +107,13 @@ __global__ void LinearGEMM(
         threadResults[ 8 * (idy + 3) + idx ]
       );
 
-      // epilogue goes here: + bias[m..m+3], before relu
+      // bias for features m..m+3, before the relu. m is a multiple of 4 (16B aligned) and
+      // m + 3 < ld_c = pad4(M), and the bias padding is zero, so padded features stay zero
+      const float4 b = *reinterpret_cast<const float4*>(bias + m);
+      out.x += b.x;
+      out.y += b.y;
+      out.z += b.z;
+      out.w += b.w;
 
       if constexpr (with_relu) {
         out.x = fmaxf(0.0f, out.x);
@@ -120,6 +127,45 @@ __global__ void LinearGEMM(
   }
 }
 
+// Epilogue for the 1-channel TensorGEMM cuBLAS path: Y[n][m] += bias[m], then the optional
+// relu, in place. Y is rows of ld = pad4(out) floats, one image per row, and bias holds ld
+// floats. ld % 4 == 0, so a float4 never straddles two images and bias + gid % ld is 16B
+// aligned. The padding is zero in both Y and bias, so it stays zero
+template<bool with_relu>
+__global__ void BiasReLU(float* __restrict__ Y, const float* __restrict__ bias, const unsigned ld, const unsigned size) {
+  const unsigned gid = 4 * (blockIdx.x * blockDim.x + threadIdx.x);   // 4 floats per thread
+  if (gid >= size) return;                                            // size % 4 == 0, no tail
+
+  float4&      y = *reinterpret_cast<float4*>      ( Y    + gid );
+  const float4 b = *reinterpret_cast<const float4*>( bias + gid % ld ); // % ld gets us the pixel id
+
+  float4 out = make_float4( y.x + b.x, y.y + b.y, y.z + b.z, y.w + b.w );
+  if constexpr (with_relu) {
+    out.x = fmaxf(0.0f, out.x);
+    out.y = fmaxf(0.0f, out.y);
+    out.z = fmaxf(0.0f, out.z);
+    out.w = fmaxf(0.0f, out.w);
+  }
+  y = out;
+}
+
+}
+
+// bias (+ relu) over a 1-channel TensorGEMM written by cuBLAS. Only row 0 holds data, so
+// this doesn't depend on the tensor's row padding
+static void BiasReLU(TensorGEMM& output, const float* bias, bool with_relu) {
+  const unsigned ld   = output.imageSize();
+  const unsigned size = ld * output._num_images;
+  assert(ld % 4 == 0);
+
+  const unsigned threads_per_block = 256;
+  const unsigned num_vec4 = size / 4;
+  dim3 blocks( (num_vec4 + threads_per_block - 1) / threads_per_block, 1, 1 );
+  dim3 threads( threads_per_block, 1, 1 );
+
+  if (with_relu) Kernels::BiasReLU<true> <<<blocks, threads>>>( output._dev_data, bias, ld, size );
+  else           Kernels::BiasReLU<false><<<blocks, threads>>>( output._dev_data, bias, ld, size );
+  cudaDeviceSynchronize();
 }
 
 Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
@@ -177,6 +223,19 @@ void Linear2D::RandomFill() {
   ZeroPadding(_dev_data);
 }
 
+// only the real entries are written, so the padding up to biasSize() stays zero
+void Linear2D::CopyBiasToDevice(const float* host_bias) {
+  cudaMemcpy( _bias, host_bias, _out_size * sizeof(float), cudaMemcpyHostToDevice );
+}
+
+void Linear2D::RandomFillBias() {
+  Utils::RandomFill( _bias, _out_size );
+}
+
+void Linear2D::ZeroBias() {
+  cudaMemset( _bias, 0, biasSize() * sizeof(float) );
+}
+
 // zero the padding columns: (_out_size * _in_channels) rows of _in_stride, the last
 // _in_stride - _in_pixels of each are padding
 void Linear2D::ZeroPadding(float* data) const {
@@ -200,6 +259,9 @@ void Linear2D::ConvertFromLinear2D(const Linear2D& packed) {
     _in_pixels*sizeof(float), (size_t)_out_size*_in_channels,
     cudaMemcpyDeviceToDevice);
   ZeroPadding(_dev_data);
+
+  // same _out_size, so the bias layouts are identical
+  cudaMemcpy( _bias, packed._bias, biasSize() * sizeof(float), cudaMemcpyDeviceToDevice );
 }
 
 // The weights describe this input if the padded and real sizes agree, and either the
@@ -286,7 +348,8 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
 
     cublasDestroy(handle);
 
-    if (_with_relu) ReLU(output);
+    // rows of imageSize() == biasSize() floats, one per image
+    BiasReLU( output, _bias, _with_relu );
 
     return output;
   }
@@ -306,6 +369,7 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
       _dev_data,            // A - weights, out x in
       input._dev_data,      // B - TensorGEMM, gathered as one image per row
       output._dev_data,     // C - one image per row
+      _bias,                // bias - pad4(M) floats
       _out_size,            // M
       _ld,                  // K (padded)
       input._num_images,    // N
@@ -319,6 +383,7 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
       _dev_data,            // A - weights, out x in
       input._dev_data,      // B - TensorGEMM, gathered as one image per row
       output._dev_data,     // C - one image per row
+      _bias,                // bias - pad4(M) floats
       _out_size,            // M
       _ld,                  // K (padded)
       input._num_images,    // N

@@ -27,6 +27,12 @@ struct Linear2D{
   // scratch space to store the gradient for this layer specifically. Same layout as _dev_data
   float* _gradient;
 
+  // one bias per output feature, padded to pad4(_out_size) with zeros: the same padding as a
+  // 1-channel TensorGEMM output row, so the padded output features stay exactly zero
+  // Regular Tensor path ignores the bias
+  float* _bias = nullptr;
+  float* _bias_gradient = nullptr;
+
   bool _fast_matvec = false;
 
   // flat input of in_size features: a Tensor, or a 1-channel TensorGEMM. Only padding is at the end of the row
@@ -45,6 +51,13 @@ struct Linear2D{
   TensorGEMM& operator()( TensorGEMM&, TensorGEMM& );
   TensorGEMM  operator()( TensorGEMM& );
   void CopyToDevice(float* data);                  // host data, packed out x _in_size
+
+  // bias: _out_size real entries, padded to pad4(_out_size). The padding must stay zero
+  inline size_t biasSize() const { return PadToBoundary(_out_size, 4); }
+  void CopyBiasToDevice(const float* host_bias);   // host_bias holds _out_size floats
+  void RandomFillBias();                           // real entries only, padding stays zero
+  void ZeroBias();
+
   void ConvertFromLinear2D(const Linear2D& packed); // copy weights from an unpadded layer of the same shape
   void Clear();
   void RandomFill();
@@ -84,10 +97,13 @@ inline Linear2D::Linear2D(int in_channels, int in_width, int out_size, bool with
   Allocate();
 }
 
-// GetDeviceArray zeroes the memory, so the padding columns start at 0
+// GetDeviceArray zeroes the memory, so the padding columns start at 0, and a fresh
+// layer has no bias
 inline void Linear2D::Allocate() {
-  _dev_data = Utils::GetDeviceArray<float>( totalSizePadded() );
-  _gradient = Utils::GetDeviceArray<float>( totalSizePadded() );
+  _dev_data      = Utils::GetDeviceArray<float>( totalSizePadded() );
+  _gradient      = Utils::GetDeviceArray<float>( totalSizePadded() );
+  _bias          = Utils::GetDeviceArray<float>( biasSize() );
+  _bias_gradient = Utils::GetDeviceArray<float>( biasSize() );
 }
 
 inline void Linear2D::Clear() {
@@ -99,6 +115,14 @@ inline void Linear2D::Clear() {
     cudaFree(_gradient);
     _gradient = nullptr;
 
+  }
+  if(_bias) {
+    cudaFree(_bias);
+    _bias = nullptr;
+  }
+  if(_bias_gradient) {
+    cudaFree(_bias_gradient);
+    _bias_gradient = nullptr;
   }
 }
 

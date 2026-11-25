@@ -1,4 +1,5 @@
 #include "ConvolutionGEMM.h"
+#include "Linear.h"
 #include "TensorGEMM.h"
 #include "Utils.h"
 
@@ -11,9 +12,11 @@
 #include <vector>
 
 /*
-  Checks the GEMM convolutions against a PyTorch reference dumped by scripts/conv_reference.py:
+  Checks the GEMM convolutions and linear layers against a PyTorch reference dumped by
+  scripts/conv_reference.py:
 
       x -> conv1 (+bias) -> relu -> y1 -> conv2 (+bias) -> relu -> y2,  backward from a random dY2
+      y2 -> lin1 (+bias) -> relu -> z1 -> lin2 (+bias) -> z2,           forward only
 
   Generate the data first, from the repo root:
       python scripts/conv_reference.py
@@ -40,6 +43,12 @@ constexpr int ConvWidth(int w, int s, int p) { return 1 + (w + 2*p - filter_size
 
 const int conv1_width = ConvWidth(tensor_size, stride1, padding1);
 const int conv2_width = ConvWidth(conv1_width, stride2, padding2);
+
+// linear layers on top of conv2, must match the script. TensorGEMM is square-only
+const int lin1_out_width = 16;   // 256 features
+const int lin2_out_width = 7;    //  49 features, padded to 52
+const int lin1_out = lin1_out_width * lin1_out_width;
+const int lin2_out = lin2_out_width * lin2_out_width;
 
 // the reference is float64, so this measures only our own fp32 rounding. The K sums run
 // to ~50k terms, so a few 1e-5 of the largest value is expected
@@ -161,9 +170,34 @@ bool CompareBiasGradient(const char* label, Convolution2DGEMM& conv, const std::
   return match and padding_zero;
 }
 
+// every padded row (channel >= _channels) and padded pixel slot (pixel >= width^2)
+// of a TensorGEMM must be exactly zero
+bool CheckPadding(const char* label, TensorGEMM& g) {
+  std::vector<float> h(g.totalSize());
+  cudaMemcpy(h.data(), g._dev_data, h.size()*sizeof(float), cudaMemcpyDeviceToHost);
+
+  const size_t slot   = g.imageSize();
+  const size_t pixels = (size_t)g._width * g._width;
+  const size_t ld     = slot * g._num_images;
+  const size_t rows   = h.size() / ld;
+
+  bool zero = true;
+  for (size_t r=0; r<rows; r++)
+    for (size_t col=0; col<ld; col++) {
+      const bool real = r < (size_t)g._channels and (col % slot) < pixels;
+      if (!real) zero &= (h[ r*ld + col ] == 0.0f);
+    }
+
+  std::cout << label << ": " << (zero ? "PASS" : "FAIL") << "\n";
+  return zero;
+}
+
 int main(int argc, char** argv) {
   static_assert(batch_size % 32 == 0, "TensorGEMM requires this");
   static_assert(mid_channels % 128 == 0 and out_channels % 128 == 0, "M must be a whole number of block tiles");
+  static_assert(lin1_out % 128 == 0, "LinearGEMM's A loader has no row bounds check yet");
+  static_assert((out_channels * ((conv2_width*conv2_width + 3) / 4 * 4)) % 8 == 0,
+                "LinearGEMM needs whole BK tiles over the padded K");
 
   const std::string dir = (argc > 1) ? argv[1] : "data/reference/conv";
 
@@ -231,6 +265,33 @@ int main(int argc, char** argv) {
   match &= CompareBiasGradient  ("bias     layer 1", conv1,      LoadBin(dir, "db1", mid_channels));
   match &= CompareTensor        ("passback layer 1", dX, LoadBin(dir, "dX", batch_size * in_channels * pixels0));
 
+  // ---- linear forward: fed the reference y2 (y2_in), then the reference z1 ----
+  Linear2D lin1(out_channels, conv2_width, lin1_out, true);   // 128 channels -> LinearGEMM kernel, fused relu
+  Linear2D lin2(lin1_out, lin2_out, false);                   // 1 channel    -> cuBLAS + BiasReLU
+
+  // CopyToDevice scatters the packed [out, C*H*W] rows into the padded per-channel layout
+  std::vector<float> lw1 = LoadBin(dir, "lw1", (size_t)lin1_out * out_channels * pixels2);
+  std::vector<float> lw2 = LoadBin(dir, "lw2", (size_t)lin2_out * lin1_out);
+  lin1.CopyToDevice(lw1.data());
+  lin2.CopyToDevice(lw2.data());
+  lin1.CopyBiasToDevice(LoadBin(dir, "lb1", lin1_out).data());
+  lin2.CopyBiasToDevice(LoadBin(dir, "lb2", lin2_out).data());
+
+  TensorGEMM z1(batch_size, lin1_out_width, 1, 1);
+  lin1(y2_in, z1);
+
+  const std::vector<float> z1_ref = LoadBin(dir, "z1", batch_size * lin1_out);
+  match &= CompareTensor("forward  linear 1 (kernel + bias + relu)", z1, z1_ref);
+
+  TensorGEMM z1_in(batch_size, lin1_out_width, 1, 1);
+  UploadNCHW(z1_ref, z1_in);
+
+  TensorGEMM z2(batch_size, lin2_out_width, 1, 1);
+  lin2(z1_in, z2);
+
+  match &= CompareTensor("forward  linear 2 (cuBLAS + bias)", z2, LoadBin(dir, "z2", batch_size * lin2_out));
+  match &= CheckPadding ("forward  linear 2 padding", z2);
+
   std::cout << (match ? "PASS" : "FAIL") << "\n";
 
   conv1.Clear();
@@ -244,6 +305,11 @@ int main(int argc, char** argv) {
   dY1.Clear();
   dY1_in.Clear();
   dX.Clear();
+  lin1.Clear();
+  lin2.Clear();
+  z1.Clear();
+  z1_in.Clear();
+  z2.Clear();
   cudaFree(dw1);
   cudaFree(dw2);
 

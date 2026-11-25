@@ -1,7 +1,9 @@
 """
-Dump a two-layer convolution reference for examples/test_conv_reference.cu.
+Dump a two-layer convolution reference, plus two linear layers on top, for
+examples/test_conv_reference.cu.
 
     x -> conv1 (+bias) -> relu -> y1 -> conv2 (+bias) -> relu -> y2
+    y2 -> flatten -> lin1 (+bias) -> relu -> z1 -> lin2 (+bias) -> z2     (forward only)
 
 The backward pass starts from a random dY2 (no loss function, so there are no
 reduction scale factors to match). Everything runs in float64 on the CPU, so the
@@ -10,6 +12,7 @@ in PyTorch's own layouts:
 
     activations / gradients  [N, C, H, W]
     weights / weight grads   [out, in, kH, kW]
+    linear weights           [out, in]   (in = flattened [C, H, W])
     biases  / bias grads     [out]
 """
 import argparse
@@ -29,6 +32,9 @@ OUT_CHANNELS = 128
 STRIDE1, PADDING1 = 1, 2   # 40 -> 40
 STRIDE2, PADDING2 = 2, 1   # 40 -> 19
 SEED = 0
+
+LIN1_OUT = 256   # 16 x 16: TensorGEMM is square-only, and the LinearGEMM kernel needs out % 128 == 0
+LIN2_OUT = 49    #  7 x  7: pads to 52, so the padded output features get checked
 
 
 def save(tensor, out_dir, name):
@@ -60,6 +66,13 @@ def main():
   dY2 = torch.randn_like(y2)
   y2.backward(gradient=dY2)
 
+  # ---- linear layers, forward only for now. Fed the (detached) reference y2 ----
+  lin1 = nn.Linear(y2[0].numel(), LIN1_OUT, bias=True).double()
+  lin2 = nn.Linear(LIN1_OUT,      LIN2_OUT, bias=True).double()
+  with torch.no_grad():
+    z1 = F.relu(lin1(y2.flatten(1)))   # flatten(1) is [C, H, W] order, the same as the C++ weight layout
+    z2 = lin2(z1)
+
   tensors = {
     # inputs to the C++ side
     "x":   x,
@@ -77,6 +90,13 @@ def main():
     "db1": conv1.bias.grad,
     "dw2": conv2.weight.grad,
     "db2": conv2.bias.grad,
+    # linear layers, forward only
+    "lw1": lin1.weight,
+    "lb1": lin1.bias,
+    "lw2": lin2.weight,
+    "lb2": lin2.bias,
+    "z1":  z1,
+    "z2":  z2,
   }
 
   for name, tensor in tensors.items():
