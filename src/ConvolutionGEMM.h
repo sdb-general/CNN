@@ -28,11 +28,15 @@ struct Convolution2DGEMM {
 
   // dL/dW, same layout as _dev_data (_M x _K, padding zero). Accumulates: ZeroGrad() between steps
   float* _gradient = nullptr;
+  // momentum buffer, same shape as _dev_data. Takes running average of the gradients over previous steps.
+  // each step we do v = current_gradient + beta * v, beta < 1.
+  float* _velocity = nullptr;
 
   // one bias per output channel, padded to _M with zeros, so every 128-row tile has an
   // entry for each row it writes, and the padded output rows stay exactly zero
   float* _bias = nullptr;
   float* _bias_gradient = nullptr;
+  float* _bias_velocity = nullptr;
 
   // bias: _out_channels real entries, padded to _M. The padding must stay zero
   inline size_t biasSize() const { return _M; }
@@ -89,6 +93,8 @@ struct Convolution2DGEMM {
   void Backward( TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
                  TensorGEMM& input_deriv );
 
+  void Step(float lr, float momentum, float weight_decay);
+
   // Slight red herring.
   inline size_t totalSize() const { return _M*_K; };
 
@@ -102,5 +108,3 @@ struct Convolution2DGEMM {
     if (_bias_gradient)    cudaFree(_bias_gradient);
   }
 };
-
-

@@ -7,6 +7,7 @@
 #include "Kernels.h"
 #include "ReLU.h"
 #include "Loss.h"
+#include "Optimiser.h"
 
 namespace Kernels{
 
@@ -520,3 +521,10 @@ void Linear2D::BiasGradient(const TensorGEMM& output_deriv) {
   );
   cudaDeviceSynchronize();
 }
+
+
+void Linear2D::Step(float lr, float momentum, float weight_decay) {
+  SGDMomentumUpdate(_dev_data, _gradient,      _velocity,      totalSize(), lr, momentum, weight_decay);
+  SGDMomentumUpdate(_bias,     _bias_gradient, _bias_velocity, biasSize(),  lr, momentum, weight_decay);
+}
+

@@ -26,14 +26,14 @@ struct Linear2D{
 
   // scratch space to store the gradient for this layer specifically. Same layout as _dev_data
   float* _gradient;
-
+  float* _velocity      = nullptr;
+  
   // one bias per output feature, padded to pad4(_out_size) with zeros: the same padding as a
   // 1-channel TensorGEMM output row, so the padded output features stay exactly zero
   // Regular Tensor path ignores the bias
   float* _bias = nullptr;
   float* _bias_gradient = nullptr;
-
-  bool _fast_matvec = false;
+  float* _bias_velocity = nullptr;
 
   // flat input of in_size features: a Tensor, or a 1-channel TensorGEMM. Only padding is at the end of the row
   Linear2D(int in_size, int out_size, bool with_relu=true);
@@ -79,6 +79,8 @@ struct Linear2D{
     cudaMemset( _bias_gradient, 0, biasSize()        * sizeof(float) );
   }
 
+  void Step(float lr, float momentum, float weight_decay);
+
   // true when no column is padding, i.e. the weights are a plain out x _in_size matrix
   inline bool isPacked() const { return _ld == _in_size; }
 
@@ -111,8 +113,10 @@ inline Linear2D::Linear2D(int in_channels, int in_width, int out_size, bool with
 inline void Linear2D::Allocate() {
   _dev_data      = Utils::GetDeviceArray<float>( totalSizePadded() );
   _gradient      = Utils::GetDeviceArray<float>( totalSizePadded() );
+  _velocity      = Utils::GetDeviceArray<float>( totalSizePadded() );
   _bias          = Utils::GetDeviceArray<float>( biasSize() );
   _bias_gradient = Utils::GetDeviceArray<float>( biasSize() );
+  _bias_velocity = Utils::GetDeviceArray<float>( biasSize() );
 }
 
 inline void Linear2D::Clear() {

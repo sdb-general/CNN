@@ -5,6 +5,7 @@
 #include "MatMul.h"
 #include "ConvolutionGEMM_kernels.h"
 #include "ReLU.h"
+#include "Optimiser.h"
 #include <iostream>
 
 // make another one later that takes a Tensor as an argument...
@@ -27,8 +28,10 @@ Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, i
   // zeroed by GetDeviceArray: a fresh layer has no bias, the gradients start cleared,
   // and all the padding starts at zero
   _gradient      = Utils::GetDeviceArray<float>( totalSize() );
+  _velocity      = Utils::GetDeviceArray<float>( totalSize() );
   _bias          = Utils::GetDeviceArray<float>( biasSize() );
   _bias_gradient = Utils::GetDeviceArray<float>( biasSize() );
+  _bias_velocity = Utils::GetDeviceArray<float>( biasSize() );
 
 
   _M_backprop = PadToBoundary( _in_channels, 128 );
@@ -355,5 +358,11 @@ void Convolution2DGEMM::BiasGradient(TensorGEMM& output_deriv) {
     output_deriv._num_images                        // batch_size
   );
   cudaDeviceSynchronize();
+}
+
+void Convolution2DGEMM::Step(float lr, float momentum, float weight_decay) {
+  SGDMomentumUpdate(_dev_data, _gradient,      _velocity,      totalSize(), lr, momentum, weight_decay);
+  SGDMomentumUpdate(_bias,     _bias_gradient, _bias_velocity, biasSize(),  lr, momentum, weight_decay);
+  ShuffleWeights();   // _backprop_weights is a copy of W: stale after every update
 }
 
