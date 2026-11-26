@@ -103,8 +103,10 @@ struct Convolution2DGEMM {
   void Clear() {
     if (_dev_data)         cudaFree(_dev_data);
     if (_gradient)         cudaFree(_gradient);
+    if (_velocity)         cudaFree(_velocity);
     if (_backprop_weights) cudaFree(_backprop_weights);
     if (_bias)             cudaFree(_bias);
     if (_bias_gradient)    cudaFree(_bias_gradient);
+    if (_bias_velocity)    cudaFree(_bias_velocity);
   }
 };

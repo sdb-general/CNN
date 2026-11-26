@@ -15,14 +15,14 @@
     fc7   4096 -> 4096 + relu
     fc8   4096 -> 1024        (1000 classes, rounded up to 32^2; the loss ignores the last 24)
 */
-namespace AlexNextShape {
+namespace AlexNetShape {
 constexpr int ConvWidth(int in_w, int filter_size, int stride, int padding) {
   return 1 + ( in_w + 2*padding - filter_size ) / stride;
 }
 constexpr int PoolWidth(int in_w) {
   return 1 + ( in_w - 3 ) / 2;
 }
-} // namespace AlexNextShape
+} // namespace AlexNetShape
 
 
 class AlexNet {
@@ -67,14 +67,14 @@ private:
   static constexpr int kClasses    = 1000; // output classifications; true number of outputs for the fc8 layer
   static constexpr int kFC8Out     = 1024; // actual size of the fc8 layer; we just ignore final 24 elements
 
-  static constexpr int kConv1Width = AlexNextShape::ConvWidth(kInputWidth, 11, 4, 0);   // 55
-  static constexpr int kPool1Width = AlexNextShape::PoolWidth(kConv1Width);             // 27
-  static constexpr int kConv2Width = AlexNextShape::ConvWidth(kPool1Width,  5, 1, 2);   // 27
-  static constexpr int kPool2Width = AlexNextShape::PoolWidth(kConv2Width);             // 13
-  static constexpr int kConv3Width = AlexNextShape::ConvWidth(kPool2Width,  3, 1, 1);   // 13
-  static constexpr int kConv4Width = AlexNextShape::ConvWidth(kConv3Width,  3, 1, 1);   // 13
-  static constexpr int kConv5Width = AlexNextShape::ConvWidth(kConv4Width,  3, 1, 1);   // 13
-  static constexpr int kPool5Width = AlexNextShape::PoolWidth(kConv5Width);             //  6
+  static constexpr int kConv1Width = AlexNetShape::ConvWidth(kInputWidth, 11, 4, 0);   // 55
+  static constexpr int kPool1Width = AlexNetShape::PoolWidth(kConv1Width);             // 27
+  static constexpr int kConv2Width = AlexNetShape::ConvWidth(kPool1Width,  5, 1, 2);   // 27
+  static constexpr int kPool2Width = AlexNetShape::PoolWidth(kConv2Width);             // 13
+  static constexpr int kConv3Width = AlexNetShape::ConvWidth(kPool2Width,  3, 1, 1);   // 13
+  static constexpr int kConv4Width = AlexNetShape::ConvWidth(kConv3Width,  3, 1, 1);   // 13
+  static constexpr int kConv5Width = AlexNetShape::ConvWidth(kConv4Width,  3, 1, 1);   // 13
+  static constexpr int kPool5Width = AlexNetShape::PoolWidth(kConv5Width);             //  6
 
   // ---- layers. All need the init list: no default constructors ----
   //                  (kernel, stride, padding, input width, in, out, relu)

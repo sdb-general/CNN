@@ -137,6 +137,14 @@ inline void Linear2D::Clear() {
     cudaFree(_bias_gradient);
     _bias_gradient = nullptr;
   }
+  if(_velocity) {
+    cudaFree(_velocity);
+    _velocity = nullptr;
+  }
+  if(_bias_velocity) {
+    cudaFree(_bias_velocity);
+    _bias_velocity = nullptr;
+  }
 }
 
 // viewed as (_out_size * _in_channels) rows of _in_pixels, scattered into rows of _in_stride
