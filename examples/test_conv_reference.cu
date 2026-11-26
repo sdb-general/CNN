@@ -112,7 +112,10 @@ void UploadWeights(Convolution2DGEMM& conv, const std::vector<float>& w) {
     conv._dev_data, conv._K * sizeof(float),
     w.data(),       row     * sizeof(float),
     row * sizeof(float), conv._out_channels,
-    cudaMemcpyHostToDevice);
+    cudaMemcpyHostToDevice
+  );
+  conv.ShuffleWeights();   // InputGradient reads the shuffled copy, which only Step() rebuilds
+
 }
 
 bool CompareValues(const char* label, const std::vector<float>& a, const std::vector<float>& b) {

@@ -1,6 +1,42 @@
 #include "AlexNet.h"
 #include "Utils.h"
 #include "Pool.h"
+#include "ReLU.h"
+#include "Utils.h"
+#include <cmath>
+
+namespace {
+
+// He normal over the real block of the GEMM weights, everything else zeroed
+void InitConv(Convolution2DGEMM& conv, unsigned long long seed) {
+  const unsigned fan_in = conv._in_channels * conv._size * conv._size;
+
+  cudaMemset(conv._dev_data, 0, conv.totalSize() * sizeof(float));   // padding stays exactly zero
+  Utils::RandomNormal2D(conv._dev_data, conv._out_channels, fan_in, conv._K,
+                        std::sqrt(2.0f / fan_in), seed);
+
+  conv.ZeroBias();
+  conv.ZeroGrad();
+  cudaMemset(conv._velocity,      0, conv.totalSize() * sizeof(float));
+  cudaMemset(conv._bias_velocity, 0, conv.biasSize()  * sizeof(float));
+
+  conv.ShuffleWeights();   // InputGradient reads the shuffled copy
+}
+
+// real_out: output rows to fill. fc8 passes kClasses, so its 24 padded rows stay zero.
+// gain 2 (He) for layers followed by a relu, 1 (LeCun) for the logits
+void InitLinear(Linear2D& fc, unsigned real_out, float gain, unsigned long long seed) {
+  cudaMemset(fc._dev_data, 0, fc.totalSizePadded() * sizeof(float));
+  Utils::RandomNormal2D(fc._dev_data, real_out * fc._in_channels, fc._in_pixels, fc._in_stride,
+                        std::sqrt(gain / fc._in_size), seed);
+
+  fc.ZeroBias();
+  fc.ZeroGrad();
+  cudaMemset(fc._velocity,      0, fc.totalSizePadded() * sizeof(float));
+  cudaMemset(fc._bias_velocity, 0, fc.biasSize()        * sizeof(float));
+}
+
+} // anonymous namespace
 
 AlexNet::AlexNet(unsigned batch_size, float momentum, float weight_decay)
 : _batch_size(batch_size),
@@ -76,6 +112,48 @@ const TensorGEMM& AlexNet::Forward() {
 
   return _y8;
 }
+
+// _dy8 -> every layer's _gradient / _bias_gradient (accumulated: ZeroGrad() between steps).
+// _dy8 must already hold d(loss)/d(logits), with the 24 padded logits zeroed (Loss() does this).
+// Each layer's Backward masks its incoming gradient in place with its own post-relu output,
+// so the activations from the last Forward() must still be intact
+void AlexNet::Backward() {
+  // ---- classifier ----
+  _fc8.Backward(_y7, _y8, _dy8, _dy7);      // no relu, so _y8 isn't read
+  _fc7.Backward(_y6, _y7, _dy7, _dy6);      // masks _dy7 with _y7
+  _fc6.Backward(_p5, _y6, _dy6, _dp5);      // masks _dy6 with _y6; 256-channel passback
+
+  // ---- features ----
+  MaxPool2DLoss(_dp5, _a5, _dy5);           // 6x6 -> 13x13: scatter to the argmaxes (clears _dy5 first)
+  _conv5.Backward(_y4, _y5, _dy5, _dy4);    // masks _dy5 with _y5
+  _conv4.Backward(_y3, _y4, _dy4, _dy3);
+  _conv3.Backward(_p2, _y3, _dy3, _dp2);
+
+  MaxPool2DLoss(_dp2, _a2, _dy2);           // 13x13 -> 27x27
+  _conv2.Backward(_p1, _y2, _dy2, _dp1);    // _dp1 has 128 rows: InputGradient writes _M_backprop
+
+  MaxPool2DLoss(_dp1, _a1, _dy1);           // 27x27 -> 55x55
+
+  // conv1: nothing consumes d(loss)/d(image), so skip InputGradient (one of the bigger
+  // backward GEMMs) and do the mask + parameter gradients by hand
+  ReLUBackward(_y1, _dy1);
+  _conv1.WeightGradient(_x, _dy1);
+  _conv1.BiasGradient(_dy1);
+}
+
+void AlexNet::Initialise(unsigned long long seed) {
+  // a different seed per layer, so no two layers draw the same numbers
+  InitConv(_conv1, seed + 1);
+  InitConv(_conv2, seed + 2);
+  InitConv(_conv3, seed + 3);
+  InitConv(_conv4, seed + 4);
+  InitConv(_conv5, seed + 5);
+
+  InitLinear(_fc6, 4096,     2.0f, seed + 6);
+  InitLinear(_fc7, 4096,     2.0f, seed + 7);
+  InitLinear(_fc8, kClasses, 1.0f, seed + 8);   // no relu after fc8
+}
+
 
 // None of the layer or buffer types free their memory in a destructor, so do it here
 AlexNet::~AlexNet() {

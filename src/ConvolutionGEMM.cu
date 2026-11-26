@@ -48,21 +48,21 @@ void Convolution2DGEMM::ConvertFromConvolution2D(Convolution2D& conv) {
   assert(conv._in_channels == _in_channels);
   assert(conv._out_channels == _out_channels);
 
-  // each "row" is size^2 * in_channels wide, padded to 128
-  // each col is just the number of out_channels, padded to 8
-
-  if ( conv.totalSize() == this->totalSize()  ) {
-    // We can just copy.
-    // assert( conv.totalSize() == this->totalSize() );
+  if ( conv.totalSize() == this->totalSize() ) {
+    // no padding: just copy
     Utils::CopyDeviceToDevice<float>( _dev_data, conv._dev_data, totalSize() );
-    return;
+  }
+  else {
+    // pad: one block per row
+    dim3 blocks(_out_channels, 1, 1);
+    dim3 threads(128, 1, 1);
+    Kernels::ConvertConvolutionToGEMM<<<blocks, threads>>>( _dev_data, conv._dev_data, conv._size, conv._in_channels, _K );
   }
 
-  // else, we need to pad. Let's keep it simple. One block per row.
-  dim3 blocks(_out_channels, 1, 1);
-  dim3 threads(128, 1, 1);
-  Kernels::ConvertConvolutionToGEMM<<<blocks, threads>>>( _dev_data, conv._dev_data, conv._size, conv._in_channels, _K );
+  // new weights: rebuild the block-transposed copy InputGradient reads
+  ShuffleWeights();
 }
+
 
 // Allocating overloads: build the output TensorGEMM, then call the in-place versions.
 TensorGEMM Convolution2DGEMM::operator()(Tensor& input) {
@@ -276,6 +276,7 @@ TensorGEMM Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv) {
 // input_deriv is dL/dX (same layout as the forward input).
 // Writes every element of input_deriv, including padded rows and pixel slots
 // (as zeros), so it doesn't need clearing beforehand.
+// Warning - ShuffleWeights() happens in Step()!
 void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& input_deriv) {
   assert(output_deriv._channels   == _out_channels);
   assert(output_deriv._width      == _output_tensor_width);
@@ -289,9 +290,6 @@ void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& inpu
 
   const int num_images = input_deriv._num_images;
   assert((input_deriv.imageSize() * num_images) % 128 == 0);   // no partial tiles along N
-
-  // the shuffled weights must match the current W. Cheap enough to just redo every time
-  ShuffleWeights();
 
   // x blocks walk the input pixel slots (cols of dX), y blocks walk the in channels (rows of dX)
   dim3 blocks( (input_deriv.imageSize() * num_images) / 128, _M_backprop / 128, 1 );

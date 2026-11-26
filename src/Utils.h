@@ -90,4 +90,7 @@ void LambdaKernel1DWrapper(Callable c, size_t max) {
 // are actually the same size!!!!
 bool Compare(float* a, float* b, size_t size);
 
-}
+// N(0, stddev^2) into the real rows x cols block of a matrix with row stride ld; the rest is untouched
+void RandomNormal2D(float* dev, unsigned rows, unsigned cols, unsigned ld, float stddev, unsigned long long seed);
+
+} // namespace Utils

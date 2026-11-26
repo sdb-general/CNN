@@ -68,6 +68,22 @@ __global__ void CopyDeviceToDevice<false>(float* dst, float* src, size_t size) {
   }
 }
 
+// w[r*ld + c] ~ N(0, stddev^2) for r < rows, c < cols. Nothing else is written. Flat over
+// rows*cols rather than one y block per row.
+// This is padding aware; ld is the true row stride
+__global__ void RandomNormal2D(float* w, unsigned rows, unsigned cols, unsigned ld,
+                               float stddev, unsigned long long seed) {
+  const unsigned idx = blockIdx.x * blockDim.x + threadIdx.x;
+  if (idx >= rows * cols) return;
+
+  const unsigned r = idx / cols;
+  const unsigned c = idx % cols;
+
+  curandStatePhilox4_32_10_t state;
+  curand_init(seed, idx, 0, &state);              // one Philox subsequence per element
+  w[(size_t)r * ld + c] = stddev * curand_normal(&state);
+}
+
 }
 
 void Utils::RandomFill(float* dev_array, int size, int seed) {
@@ -111,4 +127,15 @@ bool Utils::Compare(float* a, float* b, size_t size) {
 
   return output;
 }
+
+void Utils::RandomNormal2D(float* dev, unsigned rows, unsigned cols, unsigned ld,
+                           float stddev, unsigned long long seed) {
+  const unsigned n = rows * cols;
+  const unsigned threads_per_block = 256;
+  dim3 blocks( (n + threads_per_block - 1) / threads_per_block, 1, 1 );
+  dim3 threads( threads_per_block, 1, 1 );
+  Kernels::RandomNormal2D<<<blocks, threads>>>(dev, rows, cols, ld, stddev, seed);
+  cudaDeviceSynchronize();
+}
+
 

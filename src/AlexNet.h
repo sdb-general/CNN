@@ -33,7 +33,7 @@ public:
   AlexNet(const AlexNet&)            = delete; // raw device pointers owned in this class; no copies
   AlexNet& operator=(const AlexNet&) = delete;
 
-  void Initialise();
+  void Initialise(unsigned long long seed = 0);
 
   // memcpy from the host into device to be pushed through the network
   // The dataloader must ensure that it's already in tensorgemm formats
