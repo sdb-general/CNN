@@ -154,6 +154,32 @@ void AlexNet::Initialise(unsigned long long seed) {
   InitLinear(_fc8, kClasses, 1.0f, seed + 8);   // no relu after fc8
 }
 
+// One SGD-with-momentum update of every parameter, from the gradients accumulated since the
+// last ZeroGrad(). Each conv's Step also rebuilds its shuffled backprop weights
+void AlexNet::Step(float lr) {
+  _conv1.Step(lr, _momentum, _weight_decay);
+  _conv2.Step(lr, _momentum, _weight_decay);
+  _conv3.Step(lr, _momentum, _weight_decay);
+  _conv4.Step(lr, _momentum, _weight_decay);
+  _conv5.Step(lr, _momentum, _weight_decay);
+
+  _fc6.Step(lr, _momentum, _weight_decay);
+  _fc7.Step(lr, _momentum, _weight_decay);
+  _fc8.Step(lr, _momentum, _weight_decay);
+}
+
+// gradients accumulate across Backward() calls: clear them before each step's backward pass
+void AlexNet::ZeroGrad() {
+  _conv1.ZeroGrad();
+  _conv2.ZeroGrad();
+  _conv3.ZeroGrad();
+  _conv4.ZeroGrad();
+  _conv5.ZeroGrad();
+
+  _fc6.ZeroGrad();
+  _fc7.ZeroGrad();
+  _fc8.ZeroGrad();
+}
 
 // None of the layer or buffer types free their memory in a destructor, so do it here
 AlexNet::~AlexNet() {
