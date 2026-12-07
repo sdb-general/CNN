@@ -70,6 +70,71 @@ __global__ void MSELossDeriv_GEMM(
   }
 }
 
+
+// One block per image. Row n of Y holds that image's logits: the first C are real, the rest
+// (up to ld) are padding. Writes dY = (softmax - onehot) * inv_batch for the real classes and 0
+// for the padding, and losses[n] = log(sum exp z) - z[label]
+__global__ void SoftmaxCrossEntropy(
+  const float* __restrict__ Y,
+  const int*   __restrict__ labels,
+  float*       __restrict__ dY,
+  float*       __restrict__ losses,
+  const unsigned ld,                 // image stride
+  const unsigned num_classes,
+  const float inv_batch
+) {
+  const unsigned n = blockIdx.x;
+  const float *  z = Y  + (size_t)n * ld; // skip forward ld pixels per image
+  float *       dz = dY + (size_t)n * ld;
+
+  float m = -INFINITY;
+  // find the max value of z[c] in this image
+  for (unsigned c=threadIdx.x; c<num_classes; c+=blockDim.x)
+    m = fmaxf(m, z[c]);
+  m = Utils::BlockReduction( m, Utils::MaxOp{}, -INFINITY );
+
+  float s = 0.0f;
+  // We subtract the max value before taking exp so that we don't get
+  // overflow
+  for (unsigned c = threadIdx.x; c<num_classes; c+= blockDim.x)
+    s += expf( z[c] - m );
+
+  s = Utils::BlockReduction(s, Utils::SumOp{}, 0.0f);
+
+  const float inv_s = 1.0f / s;
+  const int   label = labels[n];
+
+  // every entry of the row, padding included, so _dy8's padding is always exactly zero
+  for (unsigned c = threadIdx.x; c < ld; c += blockDim.x) {
+    float g = 0.0f;
+    if (c < num_classes)
+      g = (expf(z[c] - m) * inv_s -
+        (c == (unsigned)label ? 1.0f : 0.0f)) * inv_batch;
+    dz[c] = g;
+  }
+
+  // here the max-trick gets undone!
+  if (threadIdx.x == 0) losses[n] = logf(s) + m - z[label];
+}
+} // namespace Kernels
+
+// logits / dlogits: 1-channel TensorGEMMs, one image per row of _image_size floats, the first
+// num_classes real. dev_labels: num_images ints. dev_losses: num_images floats (per-image loss)
+void SoftmaxCrossEntropy(const TensorGEMM& logits, const int* dev_labels, int num_classes,
+                         TensorGEMM& dlogits, float* dev_losses) {
+  assert(logits._channels == 1 && dlogits._channels == 1);
+  assert(logits._num_images  == dlogits._num_images);
+  assert(logits._image_size  == dlogits._image_size);
+  assert(num_classes <= logits._image_size);
+
+  const unsigned N = logits._num_images;
+  Kernels::SoftmaxCrossEntropy<<<N, 256>>>(
+    logits._dev_data, dev_labels, dlogits._dev_data, dev_losses,
+    logits._image_size,        // ld: row stride, 1024 for fc8
+    num_classes,               // real classes, 1000
+    1.0f / N                   // mean over the batch
+  );
+  cudaDeviceSynchronize();
 }
 
 // output is what the network outputs. Result is what we really wanted

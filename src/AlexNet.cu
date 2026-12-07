@@ -2,6 +2,7 @@
 #include "Utils.h"
 #include "Pool.h"
 #include "ReLU.h"
+#include "Loss.h"
 #include "Utils.h"
 #include <cmath>
 
@@ -43,6 +44,7 @@ AlexNet::AlexNet(unsigned batch_size, float momentum, float weight_decay)
   _momentum(momentum),
   _weight_decay(weight_decay),
   _dev_labels(nullptr),
+  _dev_losses(nullptr),
 
   // ---- layers ----   (kernel, stride, padding, input width, in, out, relu)
   _conv1(11, 4, 0, kInputWidth, kInChannels,  96, true),
@@ -88,6 +90,7 @@ AlexNet::AlexNet(unsigned batch_size, float momentum, float weight_decay)
   assert(batch_size % 32 == 0 && "TensorGEMM needs a multiple of 32 images");
 
   _dev_labels = Utils::GetDeviceArray<int>( batch_size );
+  _dev_losses = Utils::GetDeviceArray<float>( batch_size );
 }
 
 // _x -> _y8. Every activation and argmax buffer that Backward() needs is filled on the way.
@@ -139,6 +142,24 @@ void AlexNet::Backward() {
   ReLUBackward(_y1, _dy1);
   _conv1.WeightGradient(_x, _dy1);
   _conv1.BiasGradient(_dy1);
+}
+
+float AlexNet::Loss(const int* host_labels) {
+  // an out-of-range label would read past the real logits
+  for (unsigned i = 0; i < _batch_size; i++)
+    assert(host_labels[i] >= 0 && host_labels[i] < kClasses);
+
+  cudaMemcpy(_dev_labels, host_labels, _batch_size * sizeof(int), cudaMemcpyHostToDevice);
+
+  SoftmaxCrossEntropy(_y8, _dev_labels, kClasses, _dy8, _dev_losses);
+
+  // B floats back to the host: summed in double, so the mean doesn't depend on the order
+  std::vector<float> losses(_batch_size);
+  cudaMemcpy(losses.data(), _dev_losses, _batch_size * sizeof(float), cudaMemcpyDeviceToHost);
+
+  double total = 0.0;
+  for (float l : losses) total += l;
+  return (float)(total / _batch_size);
 }
 
 void AlexNet::Initialise(unsigned long long seed) {
@@ -224,4 +245,5 @@ AlexNet::~AlexNet() {
   _conv1.Clear();
 
   if (_dev_labels) cudaFree(_dev_labels);
+  if (_dev_losses) cudaFree(_dev_losses);
 }

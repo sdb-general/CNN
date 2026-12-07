@@ -11,6 +11,7 @@ set(TARGET_NAMES
   test_gemm_backward
   test_gemm_backprop
   test_conv_reference
+  test_alexnet_reference
 )
 
 # Loop over each target name in the list

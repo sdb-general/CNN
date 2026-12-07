@@ -56,11 +56,15 @@ public:
   // Number of images in the final Forward() whose argmax over the first kClasses logits matches
   int Correct(const int* host_labels);
 
+  // examples/test_alexnet_reference.cu reads and loads the private layers and buffers
+  friend struct AlexNetInspector;
+
 private:
   unsigned _batch_size;
   float    _momentum;
   float    _weight_decay;
   int*     _dev_labels;
+  float*   _dev_losses;
 
   static constexpr int kInputWidth = 227;
   static constexpr int kInChannels = 3;
