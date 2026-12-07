@@ -2,6 +2,9 @@
 #include "ConvolutionGEMM.h"
 #include "TensorGEMM.h"
 #include "Linear.h"
+#include <string>
+#include <vector>
+
 /*
   AlexNet class file
 
@@ -35,6 +38,12 @@ public:
 
   void Initialise(unsigned long long seed = 0);
 
+  // weights, biases and momentum of all 8 layers, in PyTorch layouts (fc8: the real 1000 rows)
+  void Save(const std::string& path);
+  // the reverse, into an already constructed net (batch size isn't part of the file). Clears
+  // the gradients and rebuilds the convs' shuffled weights. Use instead of Initialise()
+  void Load(const std::string& path);
+
   // memcpy from the host into device to be pushed through the network
   // The dataloader must ensure that it's already in tensorgemm formats
   void SetInput(const float* host_batch);
@@ -65,6 +74,16 @@ private:
   float    _weight_decay;
   int*     _dev_labels;
   float*   _dev_losses;
+
+private:
+  // one parameter buffer: a real rows x cols block inside rows of stride ld; `total` floats
+  // allocated, the rest padding
+  struct ParamView {
+    float* data;
+    float* velocity;
+    size_t rows, cols, ld, total;
+  };
+  std::vector<ParamView> Params();
 
   static constexpr int kInputWidth = 227;
   static constexpr int kInChannels = 3;

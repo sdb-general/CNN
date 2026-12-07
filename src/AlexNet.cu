@@ -5,6 +5,11 @@
 #include "Loss.h"
 #include "Utils.h"
 #include <cmath>
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
+#include <fstream>
+#include <stdexcept>
 
 namespace {
 
@@ -35,6 +40,41 @@ void InitLinear(Linear2D& fc, unsigned real_out, float gain, unsigned long long 
   fc.ZeroGrad();
   cudaMemset(fc._velocity,      0, fc.totalSizePadded() * sizeof(float));
   cudaMemset(fc._bias_velocity, 0, fc.biasSize()        * sizeof(float));
+}
+
+constexpr char     kMagic[8] = {'A','L','E','X','N','E','T','\0'};
+constexpr uint32_t kVersion  = 1;
+
+// real rows x cols block (row stride ld on the device) <-> packed host rows x cols
+std::vector<float> Gather(const float* dev, size_t rows, size_t cols, size_t ld) {
+  std::vector<float> h(rows * cols);
+  cudaMemcpy2D(h.data(), cols * sizeof(float), dev, ld * sizeof(float),
+               cols * sizeof(float), rows, cudaMemcpyDeviceToHost);
+  return h;
+}
+
+void Scatter(float* dev, const std::vector<float>& h, size_t rows, size_t cols, size_t ld) {
+  cudaMemcpy2D(dev, ld * sizeof(float), h.data(), cols * sizeof(float),
+               cols * sizeof(float), rows, cudaMemcpyHostToDevice);
+}
+
+// each block is a uint64 count followed by that many floats
+void WriteBlock(std::ofstream& f, const std::vector<float>& v) {
+  const uint64_t n = v.size();
+  f.write(reinterpret_cast<const char*>(&n), sizeof n);
+  f.write(reinterpret_cast<const char*>(v.data()), n * sizeof(float));
+}
+
+std::vector<float> ReadBlock(std::ifstream& f, size_t expected, const std::string& path) {
+  uint64_t n = 0;
+  f.read(reinterpret_cast<char*>(&n), sizeof n);
+  if (!f || n != expected)
+    throw std::runtime_error(path + ": parameter block holds " + std::to_string(n) +
+                             " floats, expected " + std::to_string(expected));
+  std::vector<float> v(n);
+  f.read(reinterpret_cast<char*>(v.data()), n * sizeof(float));
+  if (!f) throw std::runtime_error(path + ": file ends early");
+  return v;
 }
 
 } // anonymous namespace
@@ -143,6 +183,97 @@ void AlexNet::Backward() {
   _conv1.WeightGradient(_x, _dy1);
   _conv1.BiasGradient(_dy1);
 }
+
+// host_batch holds _x.totalSize() floats, already in TensorGEMM layout: 3 channel rows, each
+// holding every image's 227x227 pixels back to back, each image padded to pad4(227^2) = 51532
+// floats with zeros. One copy, no reshuffle
+void AlexNet::SetInput(const float* host_batch) {
+  assert(host_batch != nullptr);
+  cudaMemcpy(_x._dev_data, host_batch, _x.totalSize() * sizeof(float), cudaMemcpyHostToDevice);
+}
+
+// Number of images in the last Forward() whose highest logit, over the first kClasses, is
+// the label. The 24 padded logits are ignored. Ties go to the lowest class index
+int AlexNet::Correct(const int* host_labels) {
+  const size_t ld = _y8._image_size;   // 1024: one image per row
+  std::vector<float> logits(_y8.totalSize());
+  cudaMemcpy(logits.data(), _y8._dev_data, logits.size() * sizeof(float), cudaMemcpyDeviceToHost);
+
+  int correct = 0;
+  for (unsigned n = 0; n < _batch_size; n++) {
+    const float* row  = logits.data() + n * ld;
+    const int    pred = (int)(std::max_element(row, row + kClasses) - row);
+    correct += (pred == host_labels[n]);
+  }
+  return correct;
+}
+
+void AlexNet::Save(const std::string& path) {
+  std::ofstream f(path, std::ios::binary);
+  if (!f) throw std::runtime_error("can't open " + path + " for writing");
+
+  f.write(kMagic, sizeof kMagic);
+  f.write(reinterpret_cast<const char*>(&kVersion), sizeof kVersion);
+
+  for (const ParamView& p : Params()) {
+    WriteBlock(f, Gather(p.data,     p.rows, p.cols, p.ld));
+    WriteBlock(f, Gather(p.velocity, p.rows, p.cols, p.ld));
+  }
+  if (!f) throw std::runtime_error("error writing " + path);
+}
+
+void AlexNet::Load(const std::string& path) {
+  std::ifstream f(path, std::ios::binary);
+  if (!f) throw std::runtime_error("can't open " + path);
+
+  char     magic[8];
+  uint32_t version = 0;
+  f.read(magic, sizeof magic);
+  f.read(reinterpret_cast<char*>(&version), sizeof version);
+  if (!f || std::memcmp(magic, kMagic, sizeof kMagic) != 0 || version != kVersion)
+    throw std::runtime_error(path + ": not an AlexNet checkpoint (or a different version)");
+
+  for (const ParamView& p : Params()) {
+    const size_t n = p.rows * p.cols;
+    const std::vector<float> w = ReadBlock(f, n, path);
+    const std::vector<float> v = ReadBlock(f, n, path);
+
+    // zero the whole buffer first, so the padding is exactly zero whatever was there before
+    cudaMemset(p.data,     0, p.total * sizeof(float));
+    cudaMemset(p.velocity, 0, p.total * sizeof(float));
+    Scatter(p.data,     w, p.rows, p.cols, p.ld);
+    Scatter(p.velocity, v, p.rows, p.cols, p.ld);
+  }
+
+  // gradients don't belong to the checkpoint, and the convs' shuffled copies are now stale
+  ZeroGrad();
+  for (Convolution2DGEMM* c : { &_conv1, &_conv2, &_conv3, &_conv4, &_conv5 }) c->ShuffleWeights();
+}
+
+
+// every parameter buffer, in a fixed order: conv1..conv5 then fc6..fc8, weights before bias
+std::vector<AlexNet::ParamView> AlexNet::Params() {
+  std::vector<ParamView> p;
+
+  for (Convolution2DGEMM* c : { &_conv1, &_conv2, &_conv3, &_conv4, &_conv5 }) {
+    const size_t fan_in = (size_t)c->_in_channels * c->_size * c->_size;
+    p.push_back({ c->_dev_data, c->_velocity,      (size_t)c->_out_channels, fan_in, (size_t)c->_K, c->totalSize() });
+    p.push_back({ c->_bias,     c->_bias_velocity, 1, (size_t)c->_out_channels, (size_t)c->_out_channels, c->biasSize() });
+  }
+
+  // fc8 has 1024 outputs but only kClasses are real; the other 24 rows are never saved or loaded
+  const int real_out[] = { 4096, 4096, kClasses };
+  Linear2D* fcs[]      = { &_fc6, &_fc7, &_fc8 };
+  for (int i = 0; i < 3; i++) {
+    Linear2D& fc = *fcs[i];
+    // [out, C*P] packed <-> (out * C) rows of P inside rows of _in_stride: same view as CopyToDevice
+    p.push_back({ fc._dev_data, fc._velocity,      (size_t)real_out[i] * fc._in_channels, (size_t)fc._in_pixels,
+                  (size_t)fc._in_stride, fc.totalSizePadded() });
+    p.push_back({ fc._bias,     fc._bias_velocity, 1, (size_t)real_out[i], (size_t)real_out[i], fc.biasSize() });
+  }
+  return p;
+}
+
 
 float AlexNet::Loss(const int* host_labels) {
   // an out-of-range label would read past the real logits
