@@ -7,6 +7,7 @@
 #include "ReLU.h"
 #include "Optimiser.h"
 #include <iostream>
+#include <algorithm>
 
 // make another one later that takes a Tensor as an argument...
 Convolution2DGEMM::Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels, bool with_relu)
@@ -196,6 +197,30 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
   cudaDeviceSynchronize();
 }
 
+namespace {
+
+// Split-K factor for Convolution2DGEMMGradient. The dW tile grid is small (12 blocks for
+// conv1), so split the summed dimension until there are about kBlocksPerSM blocks per SM,
+// but keep at least kMinStepsPerSplit BK-steps in each split, so the atomic adds at the
+// end stay cheap next to the summing
+unsigned WeightGradientSplits(unsigned tiles, unsigned k_steps) {
+  constexpr unsigned kBlocksPerSM      = 8;
+  constexpr unsigned kMinStepsPerSplit = 64;
+
+  static const unsigned num_sms = [] {     // looked up once (assumes one device)
+    int device = 0, sms = 0;
+    cudaGetDevice(&device);
+    cudaDeviceGetAttribute(&sms, cudaDevAttrMultiProcessorCount, device);
+    return sms > 0 ? (unsigned)sms : 1u;
+  }();
+
+  const unsigned want      = (num_sms * kBlocksPerSM + tiles - 1) / tiles;
+  const unsigned max_split = std::max(1u, k_steps / kMinStepsPerSplit);
+  return std::max(1u, std::min(want, max_split));
+}
+
+} // namespace
+
 // Weight gradient. input is the TensorGEMM that went into the forward pass,
 // output_deriv is dL/dY in the same layout as the forward output.
 // Accumulates into _gradient (dW += ...), so ZeroGrad() between steps. The padded
@@ -223,8 +248,12 @@ void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_der
   assert(_K % 8  == 0);                              // patches are wholly in or out, float4 aligned
   assert((_N * input._num_images) % BK == 0);        // no partial step along K
 
-  // x blocks walk the taps (cols of dW), y blocks walk the out channels (rows of dW)
-  dim3 blocks( (_K + BN - 1) / BN, _M / BM, 1 );
+  // x blocks walk the taps (cols of dW), y blocks walk the out channels (rows of dW), z blocks
+  // split the summed dimension (split-K): the tile grid alone is far too small to fill the GPU
+  const unsigned tiles   = ((_K + BN - 1) / BN) * (_M / BM);
+  const unsigned k_steps = (_N * input._num_images) / BK;
+  const unsigned splits  = _weight_grad_splits ? _weight_grad_splits : WeightGradientSplits(tiles, k_steps);
+  dim3 blocks( (_K + BN - 1) / BN, _M / BM, splits );
   dim3 threads( (BM/8) * (BN/8), 1, 1 );             // 64, flat
 
   Kernels::Convolution2DGEMMGradient<BM, BN, BK><<<blocks, threads>>>(

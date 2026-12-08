@@ -51,6 +51,10 @@ struct Convolution2DGEMM {
   int    _M_backprop;   // in_channels, padded to 128
   int    _K_backprop;   // out_channels * size^2, padded to 8
 
+  // split-K factor for the weight gradient (its gridDim.z). 0 picks one from the SM count
+  // (WeightGradientSplits in ConvolutionGEMM.cu). Set it to tune, or to 1 for deterministic dW
+  unsigned _weight_grad_splits = 0;
+
   Convolution2DGEMM() = delete;
   Convolution2DGEMM(int kernel_size, int stride, int padding, int input_width, int in_channels, int out_channels, bool with_relu=false);
   Convolution2DGEMM(const Convolution2DGEMM&) = default;

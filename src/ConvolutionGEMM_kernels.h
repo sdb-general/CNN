@@ -214,7 +214,9 @@ __global__ void Convolution2DGEMM_To_GEMM(
 }
 
 // Weight gradient: dW = dY x im2col(X)^T
-// One block per BM x BN tile of dW; each thread owns a TM x TN patch.
+// One block per BM x BN tile of dW and per split of the summed dimension (blockIdx.z, split-K);
+// each thread owns a TM x TN patch. With gridDim.z > 1 every split atomically adds its partial
+// tile into dW, so dW is no longer bitwise deterministic. gridDim.z == 1 keeps the plain add
 // The launch bounds should evaluate to 64, with 8*8 patches per thread
 // and 64*64 patches per block
 //
@@ -262,6 +264,14 @@ Convolution2DGEMMGradient(
   static_assert(BK == 8,                 "As load assumes two float4s per row");
 
   const unsigned K = out_slot * batch_size; // row stride of dY (TensorGEMM)
+
+  // split-K: blockIdx.z sums one contiguous chunk of K, a whole number of BK-steps.
+  // gridDim.z == 1 is the whole of K in one block
+  const unsigned k_steps         = K / BK;
+  const unsigned steps_per_split = (k_steps + gridDim.z - 1) / gridDim.z;
+  const unsigned k_begin         = min(blockIdx.z       * steps_per_split, k_steps) * BK;
+  const unsigned k_end           = min((blockIdx.z + 1) * steps_per_split, k_steps) * BK;
+  if (k_begin == k_end) return;   // more splits than steps. The whole block returns, so no __syncthreads hangs
 
   // Here we make use of the term "tap" to mean position in the filter, i.e. an
   // (x,y) pair within the filter
@@ -326,7 +336,7 @@ Convolution2DGEMMGradient(
   const unsigned output_row_group = threadIdx.x / (BN/TN); // which 8 output channels
   const unsigned output_col_group = threadIdx.x % (BN/TN); // which 8 taps
 
-  for (unsigned k_idx = 0; k_idx < K; k_idx += BK) {
+  for (unsigned k_idx = k_begin; k_idx < k_end; k_idx += BK) {
     // load the dY tile into As, transposed. Thread t reads 8 consecutive
     // summed columns of dY row (blockIdx.y*BM + t) and writes them down
     // column t of As, so As[k*BM + m] holds dY[m][k_idx + k]
@@ -387,6 +397,23 @@ Convolution2DGEMMGradient(
   const unsigned row0 = blockIdx.y * BM + output_row_group * TM;
   const unsigned col0 = blockIdx.x * BN + output_col_group * TN;
 
+  if (gridDim.z > 1) {
+    // split-K: every split adds into the same tile, so the adds have to be atomic.
+    // Padded rows/cols get += 0, so they stay zero
+    if (col0 < dW_row_stride) {
+      float* dW_thread = dW + row0 * dW_row_stride + col0;
+
+      #pragma unroll
+      for (unsigned idy=0; idy<TM; idy++) {
+        #pragma unroll
+        for (unsigned idx=0; idx<TN; idx++)
+          atomicAdd( dW_thread + idy * dW_row_stride + idx, threadResults[ TN*idy + idx ] );
+      }
+    }
+    return;
+  }
+
+  // gridDim.z == 1: this block is the only one that writes this tile
   if (col0 < dW_row_stride) {
     float* dW_thread = dW + row0 * dW_row_stride + col0;
 
