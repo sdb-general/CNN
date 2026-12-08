@@ -21,11 +21,11 @@ inline int __host__ __device__ PadToBoundary(size_t array_size, int pad_size=32)
 #define cudaErrorCheck(ans) { checkCudaError((ans), __FILE__, __LINE__); }
 
 inline void checkCudaError( cudaError_t err, const char* file, int line) {
-  #ifdef Debug
   if ( err != cudaSuccess ) {
     fprintf(stderr, "Found error %s at %s:%d\n", cudaGetErrorString(err), file, line);
-    exit(err);
+    std::abort();
   }
+  #ifdef Debug
   else
     printf("CudaSuccess at %s:%d\n", file, line);
   #endif
