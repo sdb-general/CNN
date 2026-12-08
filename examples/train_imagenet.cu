@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdlib>
 #include <filesystem>
 #include <future>
@@ -10,20 +11,47 @@
 #include <iostream>
 #include <string>
 #include <vector>
+#include <signal.h>   // sigaction
+#include <unistd.h>   // write
 
 /*
   Trains AlexNet on ImageNet: SGD with momentum 0.9 and weight decay 5e-4, learning rate
   `lr` divided by 10 every `lr-step` epochs, softmax cross-entropy. After every epoch it runs
-  the validation set and writes a checkpoint.
+  the validation set and overwrites checkpoints/alexnet_latest.bin.
 
   Data: run scripts/preprocess_imagenet.py first.
 
       ./examples/train_imagenet --data data/imagenet --epochs 90
-      ./examples/train_imagenet --resume checkpoints/alexnet_epoch_10.bin --start-epoch 10
+      ./examples/train_imagenet --resume checkpoints/alexnet_latest.bin --start-epoch 10
 
   While the GPU runs a step, a background task builds the next batch into the other of two
   pinned host buffers, so data loading is hidden behind compute.
+
+  Ctrl+C (or SIGTERM) finishes the current step, saves checkpoints/alexnet_interrupted.bin and
+  prints the command to resume. A second Ctrl+C kills the process immediately.
 */
+
+// set by the signal handler, polled once per step. sig_atomic_t is the only type a handler
+// may portably write
+static volatile std::sig_atomic_t g_stop = 0;
+
+static void OnSignal(int) {
+  g_stop = 1;
+  // iostream isn't async-signal-safe; write() is
+  const char msg[] = "\nstopping after this step (Ctrl+C again to kill)\n";
+  (void)!write(STDERR_FILENO, msg, sizeof(msg) - 1);
+}
+
+static void InstallSignalHandlers() {
+  struct sigaction sa{};
+  sa.sa_handler = OnSignal;
+  sigemptyset(&sa.sa_mask);
+  // SA_RESETHAND: the handler fires once, then the default action is back, so a second
+  // Ctrl+C kills. SA_RESTART: syscalls interrupted by the signal resume instead of failing
+  sa.sa_flags = SA_RESTART | SA_RESETHAND;
+  sigaction(SIGINT,  &sa, nullptr);
+  sigaction(SIGTERM, &sa, nullptr);
+}
 
 struct Args {
   std::string data      = "data/imagenet";
@@ -70,6 +98,14 @@ double Seconds() {
   return duration<double>(steady_clock::now().time_since_epoch()).count();
 }
 
+// write to path.tmp, then rename over path: rename is atomic, so a kill mid-save leaves the
+// previous checkpoint intact
+void SaveAtomic(AlexNet& net, const std::string& path) {
+  const std::string tmp = path + ".tmp";
+  net.Save(tmp);
+  std::filesystem::rename(tmp, path);
+}
+
 // One host batch: pinned, so the upload in SetInput runs at full PCIe speed
 struct HostBatch {
   float*           images = nullptr;
@@ -83,11 +119,12 @@ struct HostBatch {
   HostBatch& operator=(const HostBatch&) = delete;
 };
 
-// mean loss and top-1 accuracy over the whole validation set (minus the partial last batch)
-void Validate(AlexNet& net, ImageNetLoader& val, HostBatch& buf, double& loss, double& top1) {
+// mean loss and top-1 accuracy over the whole validation set (minus the partial last batch).
+// Returns false, with loss and top1 untouched, if a stop was requested part way through
+bool Validate(AlexNet& net, ImageNetLoader& val, HostBatch& buf, double& loss, double& top1) {
   double   loss_sum = 0.0;
   long     correct  = 0, seen = 0, batches = 0;
-  while (val.NextBatch(buf.images, buf.labels.data())) {
+  while (!g_stop && val.NextBatch(buf.images, buf.labels.data())) {
     net.SetInput(buf.images);
     net.Forward();
     loss_sum += net.Loss(buf.labels.data());
@@ -95,8 +132,10 @@ void Validate(AlexNet& net, ImageNetLoader& val, HostBatch& buf, double& loss, d
     seen     += buf.labels.size();
     batches++;
   }
+  if (g_stop) return false;
   loss = loss_sum / batches;
   top1 = (double)correct / seen;
+  return true;
 }
 
 int main(int argc, char** argv) {
@@ -118,6 +157,9 @@ int main(int argc, char** argv) {
   // the loader fills one while the GPU trains on the other
   HostBatch bufs[2] = { HostBatch(train.BatchFloats(), a.batch), HostBatch(train.BatchFloats(), a.batch) };
 
+  // only from here on: Ctrl+C during setup just kills, there's nothing to save yet
+  InstallSignalHandlers();
+
   for (int epoch = a.start_epoch; epoch < a.epochs; epoch++) {
     const float lr = LearningRate(a, epoch);
     std::cout << "---- epoch " << epoch + 1 << "/" << a.epochs << ", lr " << lr << " ----\n";
@@ -129,7 +171,9 @@ int main(int argc, char** argv) {
     double window_loss = 0.0, window_start = Seconds();
     long   window_correct = 0, window_steps = 0;
 
-    while (have) {
+    // checked between steps only, so a stop never lands between Backward and Step. Every
+    // iteration waits on its prefetch, so no background task is left running at the exit
+    while (have && !g_stop) {
       HostBatch& b = bufs[cur];
       HostBatch& n = bufs[1 - cur];
 
@@ -170,13 +214,32 @@ int main(int argc, char** argv) {
       cur  = 1 - cur;
     }
 
-    double val_loss = 0.0, val_top1 = 0.0;
-    Validate(net, val, bufs[0], val_loss, val_top1);
-    std::cout << "  val loss " << val_loss << "  val top1 " << val_top1 << "\n";
+    // `have` still true: we left the loop on g_stop, part way through the epoch. Saved apart
+    // from alexnet_latest.bin, so the last complete epoch's checkpoint survives
+    if (have) {
+      const std::string path = a.ckpt_dir + "/alexnet_interrupted.bin";
+      SaveAtomic(net, path);
+      std::cout << "interrupted at epoch " << epoch + 1 << " step " << step << "/" << train.BatchesPerEpoch()
+                << "; saved " << path << "\n"
+                << "resume with: --resume " << path << " --start-epoch " << epoch
+                << "   (reruns epoch " << epoch + 1 << " from its start)\n";
+      return 130;   // 128 + SIGINT, what a shell reports for a Ctrl+C'd process
+    }
 
-    const std::string path = a.ckpt_dir + "/alexnet_epoch_" + std::to_string(epoch + 1) + ".bin";
-    net.Save(path);
-    std::cout << "  saved " << path << "\n";
+    double val_loss = 0.0, val_top1 = 0.0;
+    if (Validate(net, val, bufs[0], val_loss, val_top1))
+      std::cout << "  val loss " << val_loss << "  val top1 " << val_top1 << "\n";
+    else
+      std::cout << "  validation skipped (interrupted)\n";
+
+    // training for this epoch is complete even if validation was cut short, so this is a
+    // normal end-of-epoch checkpoint
+    const std::string path = a.ckpt_dir + "/alexnet_latest.bin";
+    SaveAtomic(net, path);
+    std::cout << "  saved " << path << " (epoch " << epoch + 1 << " done; resume with --start-epoch "
+              << epoch + 1 << ")\n";
+
+    if (g_stop) return 130;
   }
   return 0;
 }
