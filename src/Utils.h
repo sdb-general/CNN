@@ -25,11 +25,21 @@ inline void checkCudaError( cudaError_t err, const char* file, int line) {
     fprintf(stderr, "Found error %s at %s:%d\n", cudaGetErrorString(err), file, line);
     std::abort();
   }
-  #ifdef Debug
-  else
-    printf("CudaSuccess at %s:%d\n", file, line);
-  #endif
 }
+
+// Use after every kernel launch.
+//   Release: only checks the launch itself (bad grid, too much smem), which is a host-side
+//            query, so the CPU carries on queuing the next kernel while this one runs.
+//   Debug:   also waits for the kernel, so a fault (illegal address, etc.) is reported at
+//            the launch that caused it, not at whichever cudaMemcpy happens to sync next.
+#ifdef Debug
+  #define CUDA_LAUNCH_CHECK() do {                                \
+      checkCudaError(cudaGetLastError(),      __FILE__, __LINE__); \
+      checkCudaError(cudaDeviceSynchronize(), __FILE__, __LINE__); \
+    } while (0)
+#else
+  #define CUDA_LAUNCH_CHECK() checkCudaError(cudaGetLastError(), __FILE__, __LINE__)
+#endif
 
 namespace Utils {
 

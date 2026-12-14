@@ -134,7 +134,7 @@ void SoftmaxCrossEntropy(const TensorGEMM& logits, const int* dev_labels, int nu
     num_classes,               // real classes, 1000
     1.0f / N                   // mean over the batch
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 // output is what the network outputs. Result is what we really wanted
@@ -154,7 +154,7 @@ float MSELoss(const Tensor& output, const Tensor& result) {
 
   // launch
   Kernels::MSELoss<<<num_blocks,1024>>>(output._dev_data, result._dev_data, N, d_sum);
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 
   Utils::CopyToHost<float>(h_sum, d_sum, num_blocks);
 
@@ -175,7 +175,7 @@ Tensor MSELossDeriv(const Tensor& output, const Tensor& truth) {
   dim3 blocks( 1 + truth.totalSize() / 1024,1,1);
   dim3 threads(1024,1,1);
   Kernels::MSELossDeriv<<<blocks, threads>>>(loss, output, truth, output.totalSize());
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 
   return loss;
 }
@@ -225,8 +225,7 @@ void MSELossDeriv(const TensorGEMM& output, const TensorGEMM& truth, TensorGEMM&
   Kernels::MSELossDeriv_GEMM<<<blocks, threads>>>(
     output._dev_data, truth._dev_data, writeback._dev_data, factor, static_cast<unsigned>(total_size)
   );
-  cudaErrorCheck(cudaGetLastError());
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 TensorGEMM MSELossDeriv(const TensorGEMM& output, const TensorGEMM& truth) {

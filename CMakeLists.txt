@@ -27,14 +27,14 @@ message(STATUS "CU_SOURCES:  ${CU_SRC_FILES}")
 # make sure cuda enabled
 find_package(CUDAToolkit REQUIRED)
 
-# Set default build type to Debug if not specified
+# Set default build type to Release if not specified
 if(NOT CMAKE_BUILD_TYPE)
-  set(CMAKE_BUILD_TYPE Debug CACHE STRING "Choose the type of build." FORCE)
-  set(CMAKE_CXX_FLAGS_DEBUG  "${CMAKE_CXX_FLAGS_DEBUG} -g -O0" CACHE STRING "" FORCE)
-  set(CMAKE_CUDA_FLAGS_DEBUG "${CMAKE_CUDA_FLAGS_DEBUG} -G -O0" CACHE STRING "" FORCE)  # -G enables device-level debug symbols for CUDA
+  set(CMAKE_BUILD_TYPE Release CACHE STRING "Choose the type of build." FORCE)
 endif()
 
 if (CMAKE_BUILD_TYPE STREQUAL "Debug")
+  set(CMAKE_CXX_FLAGS_DEBUG  "-g -O0")
+  set(CMAKE_CUDA_FLAGS_DEBUG "-g -G -O0")   # -G: device-side debug info
   message(STATUS "Debug build")
   add_compile_definitions(Debug)
 elseif(CMAKE_BUILD_TYPE STREQUAL "Release")

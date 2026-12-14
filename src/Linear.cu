@@ -197,7 +197,7 @@ static void BiasReLU(TensorGEMM& output, const float* bias, bool with_relu) {
 
   if (with_relu) Kernels::BiasReLU<true> <<<blocks, threads>>>( output._dev_data, bias, ld, size );
   else           Kernels::BiasReLU<false><<<blocks, threads>>>( output._dev_data, bias, ld, size );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 Tensor& Linear2D::operator()(const Tensor& input, Tensor& output) {
@@ -425,7 +425,7 @@ TensorGEMM& Linear2D::operator()(TensorGEMM& input, TensorGEMM& output) {
     );
   }
 
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 
   return output;
 }
@@ -519,7 +519,7 @@ void Linear2D::BiasGradient(const TensorGEMM& output_deriv) {
     ld,                              // row stride of dY, one image per row
     output_deriv._num_images         // rows to sum
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 

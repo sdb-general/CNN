@@ -94,7 +94,7 @@ void Utils::RandomFill(float* dev_array, int size, int seed) {
   dim3 blocks(size/64 + 1, 1, 1);
   dim3 threads(64, 1, 1);
   Kernels::RandomFill<<<blocks, threads>>>(dev_array, size, seed);
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void Utils::GetRemainingMemory() {
@@ -135,7 +135,7 @@ void Utils::RandomNormal2D(float* dev, unsigned rows, unsigned cols, unsigned ld
   dim3 blocks( (n + threads_per_block - 1) / threads_per_block, 1, 1 );
   dim3 threads( threads_per_block, 1, 1 );
   Kernels::RandomNormal2D<<<blocks, threads>>>(dev, rows, cols, ld, stddev, seed);
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 

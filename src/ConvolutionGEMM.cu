@@ -136,7 +136,7 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
     );   
   }
 
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 // TensorGEMM -> TensorGEMM
@@ -194,7 +194,7 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
       input._num_images       // batch_size
     );
   }
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 namespace {
@@ -272,7 +272,7 @@ void Convolution2DGEMM::WeightGradient(TensorGEMM& input, TensorGEMM& output_der
     input.imageSize(),                // in_slot       - pad(in_width^2, 4)
     input._num_images                 // batch_size
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void Convolution2DGEMM::ShuffleWeights() {
@@ -291,7 +291,7 @@ void Convolution2DGEMM::ShuffleWeights() {
     _size,              // filter_size
     _in_channels        // in_channels
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 // Allocating overload: build dX, then call the in-place version
@@ -339,7 +339,7 @@ void Convolution2DGEMM::InputGradient(TensorGEMM& output_deriv, TensorGEMM& inpu
     input_deriv.imageSize(),           // in_slot   - pad(in_width^2, 4)
     num_images                         // batch_size
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void Convolution2DGEMM::Backward(TensorGEMM& input, const TensorGEMM& output, TensorGEMM& output_deriv,
@@ -384,7 +384,7 @@ void Convolution2DGEMM::BiasGradient(TensorGEMM& output_deriv) {
     _output_tensor_width * _output_tensor_width,    // out_pixels
     output_deriv._num_images                        // batch_size
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void Convolution2DGEMM::Step(float lr, float momentum, float weight_decay) {

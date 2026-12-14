@@ -1,4 +1,5 @@
 #include "Optimiser.h"
+#include "Utils.h"
 #include <cassert>
 
 namespace Kernels {
@@ -43,5 +44,5 @@ void SGDMomentumUpdate(
   dim3 threads(256, 1, 1);
 
   Kernels::SGDMomentum<<<blocks, threads>>>( w, g, v, n4, lr, momentum, weight_decay );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }

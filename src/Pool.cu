@@ -247,7 +247,7 @@ Tensor MaxPool2D(Tensor& input) {
   dim3 threads(256,1,1);
   Kernels::MaxPool2D<<<blocks, threads>>>(input, output);
 
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
   return output;
 }
 
@@ -275,7 +275,7 @@ Tensor MaxPool2D(Tensor& input, Tensor& argmaxes) {
   dim3 threads(256,1,1);
   Kernels::MaxPool2D<<<blocks, threads>>>(input, output, argmaxes, kPoolSize, kPoolStride);
 
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
   return output;
 }
 
@@ -295,7 +295,7 @@ Tensor MaxPool2DLoss(Tensor& input, Tensor& out_loss, Tensor& argmaxes) {
   dim3 blocks(input._num_images, input._channels, 1);
   dim3 threads(256,1,1);
   Kernels::MaxPool2DLoss<<<blocks, threads>>>(out_loss, argmaxes, passback);
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 
   return passback;
 }
@@ -356,7 +356,7 @@ void MaxPool2D(TensorGEMM& input, TensorGEMM& output) {
     output._image_size, // image_size_out
     input._num_images   // num_images
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void MaxPool2D(TensorGEMM& input, TensorGEMM& output, TensorGEMM& argmax) {
@@ -381,7 +381,7 @@ void MaxPool2D(TensorGEMM& input, TensorGEMM& output, TensorGEMM& argmax) {
     output._image_size, // image_size_out
     input._num_images   // num_images
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void MaxPool2DLoss(TensorGEMM& dY, TensorGEMM& argmax, TensorGEMM& dX) {
@@ -407,5 +407,5 @@ void MaxPool2DLoss(TensorGEMM& dY, TensorGEMM& argmax, TensorGEMM& dX) {
     dY._num_images,     // num_images
     dY._channels        // channels
   );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }

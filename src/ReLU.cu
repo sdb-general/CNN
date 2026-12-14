@@ -58,7 +58,7 @@ void ReLU(Tensor& input) {
   dim3 blocks( (num_vec4 + threads_per_block - 1) / threads_per_block, 1, 1 );
   dim3 threads( threads_per_block, 1, 1 );
   Kernels::ReLU<<<blocks, threads>>>( input._dev_data, size );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 void ReLU(TensorGEMM& input) {
@@ -69,7 +69,7 @@ void ReLU(TensorGEMM& input) {
   dim3 blocks( 1 + size / ( 4 * threads_per_block ), 1, 1 );
   dim3 threads(256,1, 1);
   Kernels::ReLU<<<blocks,threads>>>( input._dev_data, size );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }
 
 // Undo a fused ReLU in the backward pass. output is this layer's (post-ReLU) forward
@@ -90,5 +90,5 @@ void ReLUBackward(const TensorGEMM& output, TensorGEMM& output_deriv) {
   dim3 blocks( (num_vec4 + threads_per_block - 1) / threads_per_block, 1, 1 );
   dim3 threads( threads_per_block, 1, 1 );
   Kernels::ReLUBackward<<<blocks, threads>>>( output._dev_data, output_deriv._dev_data, size );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 }

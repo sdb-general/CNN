@@ -3,3 +3,7 @@ release/
 data/reference
 cifar-10-binary/
 .claude
+checkpoints/
+data/
+*pycache*
+

@@ -67,11 +67,59 @@ struct Args {
   uint64_t    seed      = 0;
 };
 
+// Defaults come from a default-constructed Args, so the help text can't drift from the code
+void PrintUsage(std::ostream& os, const char* prog) {
+  const Args d;
+  os << "Usage: " << prog << " [options]\n"
+     << "\n"
+     << "Trains AlexNet on ImageNet: SGD with momentum 0.9 and weight decay 5e-4, softmax\n"
+     << "cross-entropy. After every epoch it runs validation and saves <ckpt-dir>/alexnet_latest.bin.\n"
+     << "Ctrl+C finishes the current step, saves <ckpt-dir>/alexnet_interrupted.bin and prints the\n"
+     << "command to resume; a second Ctrl+C kills immediately.\n"
+     << "\n"
+     << "Data:\n"
+     << "  --data DIR         output of scripts/preprocess_imagenet.py [" << d.data << "]\n"
+     << "  --threads N        data loader threads [" << d.threads << "]\n"
+     << "\n"
+     << "Training:\n"
+     << "  --epochs N         train until N epochs are complete, counting any finished\n"
+     << "                     before a --resume [" << d.epochs << "]\n"
+     << "  --batch N          images per step [" << d.batch << "]\n"
+     << "  --lr X             initial learning rate [" << d.lr << "]\n"
+     << "  --lr-step N        divide the learning rate by 10 every N epochs [" << d.lr_step << "]\n"
+     << "  --seed N           weight init, shuffle order and crop/flip augmentation [" << d.seed << "]\n"
+     << "\n"
+     << "Checkpoints:\n"
+     << "  --ckpt-dir DIR     where checkpoints are written [" << d.ckpt_dir << "]\n"
+     << "  --resume FILE      start from FILE's weights and momentum instead of a fresh init\n"
+     << "  --start-epoch N    with --resume: the number of epochs FILE has completed. Sets the\n"
+     << "                     learning rate schedule and epoch numbering; the checkpoint does\n"
+     << "                     not store it [" << d.start_epoch << "]\n"
+     << "\n"
+     << "Other:\n"
+     << "  --log-every N      steps between progress lines [" << d.log_every << "]\n"
+     << "  -h, --help         show this message\n"
+     << "\n"
+     << "Examples:\n"
+     << "  fresh run:\n"
+     << "    " << prog << " --data data/imagenet --epochs 90\n"
+     << "  resume after epoch E finished (each epoch's 'saved' line prints the E to use):\n"
+     << "    " << prog << " --resume checkpoints/alexnet_latest.bin --start-epoch E\n"
+     << "  resume after Ctrl+C: run the command it printed. The interrupted epoch restarts from\n"
+     << "  its first step.\n"
+     << "\n"
+     << "When resuming, pass the same --lr, --lr-step, --epochs and --batch as the original run.\n";
+}
+
 Args Parse(int argc, char** argv) {
+  // no arguments: show the options instead of silently starting a 90-epoch run on the defaults
+  if (argc == 1) { PrintUsage(std::cerr, argv[0]); std::exit(1); }
+
   Args a;
   for (int i = 1; i < argc; i++) {
     const std::string key = argv[i];
-    if (i + 1 >= argc) { std::cerr << "missing value for " << key << "\n"; std::exit(1); }
+    if (key == "-h" || key == "--help") { PrintUsage(std::cout, argv[0]); std::exit(0); }
+    if (i + 1 >= argc) { std::cerr << "missing value for " << key << " (see --help)\n"; std::exit(1); }
     const std::string v = argv[++i];
     if      (key == "--data")        a.data        = v;
     else if (key == "--ckpt-dir")    a.ckpt_dir    = v;
@@ -84,7 +132,7 @@ Args Parse(int argc, char** argv) {
     else if (key == "--log-every")   a.log_every   = std::stoi(v);
     else if (key == "--threads")     a.threads     = std::stoul(v);
     else if (key == "--seed")        a.seed        = std::stoull(v);
-    else { std::cerr << "unknown option " << key << "\n"; std::exit(1); }
+    else { std::cerr << "unknown option " << key << " (see --help)\n"; std::exit(1); }
   }
   return a;
 }

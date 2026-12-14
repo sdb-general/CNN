@@ -49,7 +49,7 @@ Tensor TensorGEMM::ToTensor() {
   dim3 threads(256,1,1);
 
   Kernels::ConvertTensorGemmToTensor<<<blocks, threads>>>( output._dev_data, _dev_data, output.imageSize(), imageSize(), output._width_padding, _width, output._num_images, output._channels );
-  cudaDeviceSynchronize();
+  CUDA_LAUNCH_CHECK();
 
   return output;
 }
