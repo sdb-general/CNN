@@ -95,46 +95,46 @@ void Convolution2DGEMM::operator()(Tensor& input, TensorGEMM& output) {
   dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
   dim3 threads(32,8,1);
 
-  if (_with_relu) {
-    Kernels::Convolution2DGEMM<true><<<blocks, threads>>>(
-      _dev_data,              // A - the weight matrix, M x K
-      input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
-      output._dev_data,       // C
-      _bias,
-      _size,                  // filter_size
-      _in_channels,           // in_channels
-      _M,                     // M - out_channels, padded to 128
-      _K,                     // K - filter_size^2 * in_channels, padded to 8
-      _output_tensor_width,   // output_image_size      - output WIDTH
-      _N,                     // output_image_size_flat - pad(width^2, 4)
-      input._width,           // input_width            - logical width, for the padding bounds check
-      input._width_padding,   // input_row_stride       - Tensor rows are padded
-      _stride,                // stride
-      _padding,               // padding
-      input.imageSize(),      // input_image_size_flat  - channel stride
-      input._num_images       // batch_size
-    );
+  // We need to select the correct convolution kernel based on the filter size
+  using ConvKernel = void(*)(float *, float *, float *, const float *,
+                             int, int, int, int, int, int, int, int,
+                             int, int, int);
+
+  ConvKernel kernel = nullptr;
+
+  // Just "hardcode" all the filter sizes we expect. AlexNet only has 3 5 and 11.
+  switch (_size) {
+    case 3:  kernel = _with_relu ? Kernels::Convolution2DGEMM<3,  true>
+                                 : Kernels::Convolution2DGEMM<3,  false>; break;
+
+    case 5:  kernel = _with_relu ? Kernels::Convolution2DGEMM<5,  true>
+                                 : Kernels::Convolution2DGEMM<5,  false>; break;
+
+    case 11: kernel = _with_relu ? Kernels::Convolution2DGEMM<11, true>
+                                 : Kernels::Convolution2DGEMM<11, false>; break;
+
+    default: 
+      std::fprintf(stderr, "%s:%d: unsupported filter size %d\n", __FILE__, __LINE__, _size);
+      std::abort();
   }
-  else {
-    Kernels::Convolution2DGEMM<false><<<blocks, threads>>>(
-      _dev_data,              // A - the weight matrix, M x K
-      input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
-      output._dev_data,       // C
-      _bias,
-      _size,                  // filter_size
-      _in_channels,           // in_channels
-      _M,                     // M - out_channels, padded to 128
-      _K,                     // K - filter_size^2 * in_channels, padded to 8
-      _output_tensor_width,   // output_image_size      - output WIDTH
-      _N,                     // output_image_size_flat - pad(width^2, 4)
-      input._width,           // input_width            - logical width, for the padding bounds check
-      input._width_padding,   // input_row_stride       - Tensor rows are padded
-      _stride,                // stride
-      _padding,               // padding
-      input.imageSize(),      // input_image_size_flat  - channel stride
-      input._num_images       // batch_size
-    );   
-  }
+  // launch
+  kernel<<<blocks, threads>>>(
+    _dev_data,              // A - the weight matrix, M x K
+    input._dev_data,        // B - the input tensor (gathered from, not a real matrix)
+    output._dev_data,       // C
+    _bias,
+    _in_channels,           // in_channels
+    _M,                     // M - out_channels, padded to 128
+    _K,                     // K - filter_size^2 * in_channels, padded to 8
+    _output_tensor_width,   // output_image_size      - output WIDTH
+    _N,                     // output_image_size_flat - pad(width^2, 4)
+    input._width,           // input_width            - logical width, for the padding bounds check
+    input._width_padding,   // input_row_stride       - Tensor rows are padded
+    _stride,                // stride
+    _padding,               // padding
+    input.imageSize(),      // input_image_size_flat  - channel stride
+    input._num_images       // batch_size    
+  );
 
   CUDA_LAUNCH_CHECK();
 }
@@ -154,46 +154,48 @@ void Convolution2DGEMM::operator()(TensorGEMM& input, TensorGEMM& output) {
   dim3 blocks((_N * input._num_images) / 128, _M / 128, 1);
   dim3 threads(32,8,1);
 
-  if (_with_relu) {
-    Kernels::Convolution2DGEMM_To_GEMM<true><<<blocks, threads>>>(
-      _dev_data,              // A - the weight matrix, M x K
-      input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
-      output._dev_data,       // C
-      _bias,
-      _size,                  // filter_size
-      _in_channels,           // in_channels
-      _M,                     // M - out_channels, padded to 128
-      _K,                     // K - filter_size^2 * in_channels, padded to 8
-      _output_tensor_width,   // output_image_size      - output WIDTH
-      _N,                     // output_image_size_flat - pad(width^2, 4)
-      input._width,           // input_width            - logical width, for the padding bounds check
-      input._width,           // input_row_stride       - TensorGEMM rows aren't padded
-      _stride,                // stride
-      _padding,               // padding
-      input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
-      input._num_images       // batch_size
-    );
+  // We need to select the correct convolution kernel based on the filter size
+  using ConvKernel = void(*)(float *, float *, float *, const float *,
+                             int, int, int, int, int, int, int, int,
+                             int, int, int);
+
+  ConvKernel kernel = nullptr;
+
+  // Just "hardcode" all the filter sizes we expect. AlexNet only has 3 5 and 11.
+  switch (_size) {
+    case 3:  kernel = _with_relu ? Kernels::Convolution2DGEMM_To_GEMM<3,  true>
+                                 : Kernels::Convolution2DGEMM_To_GEMM<3,  false>; break;
+
+    case 5:  kernel = _with_relu ? Kernels::Convolution2DGEMM_To_GEMM<5,  true>
+                                 : Kernels::Convolution2DGEMM_To_GEMM<5,  false>; break;
+
+    case 11: kernel = _with_relu ? Kernels::Convolution2DGEMM_To_GEMM<11, true>
+                                 : Kernels::Convolution2DGEMM_To_GEMM<11, false>; break;
+
+    default: 
+      std::fprintf(stderr, "%s:%d: unsupported filter size %d\n", __FILE__, __LINE__, _size);
+      std::abort();
   }
-  else {
-    Kernels::Convolution2DGEMM_To_GEMM<false><<<blocks, threads>>>(
-      _dev_data,              // A - the weight matrix, M x K
-      input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
-      output._dev_data,       // C
-      _bias,
-      _size,                  // filter_size
-      _in_channels,           // in_channels
-      _M,                     // M - out_channels, padded to 128
-      _K,                     // K - filter_size^2 * in_channels, padded to 8
-      _output_tensor_width,   // output_image_size      - output WIDTH
-      _N,                     // output_image_size_flat - pad(width^2, 4)
-      input._width,           // input_width            - logical width, for the padding bounds check
-      input._width,           // input_row_stride       - TensorGEMM rows aren't padded
-      _stride,                // stride
-      _padding,               // padding
-      input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
-      input._num_images       // batch_size
-    );
-  }
+
+  // launch
+  kernel<<<blocks, threads>>>(
+    _dev_data,              // A - the weight matrix, M x K
+    input._dev_data,        // B - input TensorGEMM (gathered from, not a real matrix)
+    output._dev_data,       // C
+    _bias,
+    _in_channels,           // in_channels
+    _M,                     // M - out_channels, padded to 128
+    _K,                     // K - filter_size^2 * in_channels, padded to 8
+    _output_tensor_width,   // output_image_size      - output WIDTH
+    _N,                     // output_image_size_flat - pad(width^2, 4)
+    input._width,           // input_width            - logical width, for the padding bounds check
+    input._width,           // input_row_stride       - TensorGEMM rows aren't padded
+    _stride,                // stride
+    _padding,               // padding
+    input.imageSize(),      // input_image_size_flat  - pad(width^2, 4), stride between images
+    input._num_images       // batch_size
+  );
+
   CUDA_LAUNCH_CHECK();
 }
 

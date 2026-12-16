@@ -18,13 +18,13 @@ __global__ void ConvertConvolutionToGEMM( float* __restrict__ dst, float* __rest
 
 // This name is a slight misnomer, since this is the kernel that should take in
 // a normal tensor and spit out TensorGEMM.
-template <bool with_relu=false>
+template <unsigned filter_size, bool with_relu=false>
 __global__ void Convolution2DGEMM(
   float* __restrict__ A,
   float* __restrict__ B, 
   float* __restrict__ C,
   const float* __restrict__ bias,   // _M floats, padding zeroed
-  int filter_size, int in_channels,
+  int in_channels,
   int M, // out_channels
   int K, // this is just in_channels * filter_size * filter_size but we need it padded
   int output_image_size,
@@ -114,13 +114,13 @@ __global__ void Convolution2DGEMM(
 
 // Now we can write the same kernel as above, but with different routine for loading B.
 // We are going to use this one for Convolutions of tensorgemm->tensorgemm
-template <bool with_relu=false>
+template <unsigned filter_size, bool with_relu=false>
 __global__ void Convolution2DGEMM_To_GEMM(
   float* __restrict__ A,
   float* __restrict__ B,
   float* __restrict__ C,
   const float* __restrict__ bias,   // _M floats, padding zeroed
-  int filter_size, int in_channels,
+  int in_channels,
   int M, // out_channels
   int K, // this is just in_channels * filter_size * filter_size but we need it padded
   int output_image_size,
