@@ -1,7 +1,101 @@
-Needs a write-up
+# AlexNet written from scratch
 
-During training phase, we can manage around 572 images per second, which works out to 3.9TFLOP/s of training compute. This is around 40% of the peak FP32 flops achieveable. We could do a lot better if we managed to use the tensor cores.
+This repo shows my attempt at writing a CNN network from scratch, using handwritten kernels, apart from the Linear layers where we use cuBLAS.
 
+# Building
+
+Requirements:
+- CMake 3.18 or newer
+- C++17 compiler
+- CUDA toolkit
+- Google Benchmark
+- Google unit
+
+A few common Python packages (torch, numpy) are needed to generate the data for the unit tests.
+
+The test executables are written to `build/examples/` and the benchmark to `build/benchmarks/bench.exe`. Run them
+from the repository root so they can find `data/`.
+
+```bash
+cmake -S . -B build -DCMAKE_CUDA_ARCHITECTURES=89   # 89 = Ada; use 86 for Ampere, 75 for Turing
+cmake --build build -j
+python scripts/alexnet.py                           # PyTorch reference data for the end-to-end test
+./build/examples/test_alexnet_reference
+./build/benchmarks/bench.exe
+```
+
+# Training
+
+I trained on ImageNet (ILSVRC2012, 1.28M training images) for 27 epochs, using SGD with momentum 0.9 weight decay 5e-4, batchs size 128 and learning rate of
+0.01, much like the original AlexNet paper. Throughput was constant at around 570 images per second on my Nvidia 2080 laptop card.
+
+With the same batch size and GPU, pytorch with cuDNN in fp32 trains an identical network at around 1300 images per second, so my handwritten version achieves
+44% of that, which I'm happy with.
+
+After 27 epochs, the network was achieving around 48% correctness on the validation data, which I'm also happy with. 
+
+## Preparing the data
+
+Training uses the ILSVRC2012 ImageNet dataset: 1.28M training images and 50,000 validation images across 1000
+classes.
+
+The preprocessing script expects one folder per class for both splits:
+
+    <root>/train/n01440764/*.JPEG
+    <root>/val/n01440764/*.JPEG
+
+The training archive contains one inner tar per class, so extract each into its own folder. The validation images come
+as a single flat folder; sort them into class folders with the widely used `valprep.sh` script.
+
+```bash
+mkdir -p <root>/train && tar -xf ILSVRC2012_img_train.tar -C <root>/train
+cd <root>/train && for f in *.tar; do mkdir "${f%.tar}" && tar -xf "$f" -C "${f%.tar}" && rm "$f"; done
+mkdir -p <root>/val && tar -xf ILSVRC2012_img_val.tar -C <root>/val
+cd <root>/val && bash /path/to/valprep.sh
+```
+
+
+Then convert both splits into fixed-size binary files that the C++ loader can memory-map:
+
+```bash
+pip install numpy pillow
+python scripts/preprocess_imagenet.py --root <root> --out data/imagenet
+```
+
+Each image is converted to RGB, its shorter side resized to 256 pixels, then centre-cropped to 256×256 and stored as
+uint8 (HWC). Decoding runs on every CPU core. Class indices follow the sorted synset folder names, the same order as
+torchvision's `ImageFolder`, so labels line up with PyTorch. This writes:
+
+| File | Contents | Size |
+|---|---|---|
+| `train_images.u8`, `val_images.u8` | N × 256 × 256 × 3 uint8 | 252 GB, 9.8 GB |
+| `train_labels.i32`, `val_labels.i32` | N int32 labels | 5 MB, 0.2 MB |
+| `train_meta.txt`, `val_meta.txt` | `N 256` | |
+| `synsets.txt` | class index → synset ID | |
+
+Allow about 400 GB of free disk if you keep the extracted JPEGs alongside the output. Once the binaries are written,
+the JPEGs can be deleted.
+
+Augmentation happens while training, in `src/ImageNetLoader.cpp`. Each training image gets a random 227×227 crop and a
+random horizontal flip, both seeded so runs are reproducible. Validation uses the centre crop. Pixels are normalised
+with the standard ImageNet mean and standard deviation. To start training:
+
+```bash
+./build/examples/train_imagenet --data data/imagenet --epochs 90
+```
+
+## Where are the gaps?
+
+| Batch size 128              | This repo                              | PyTorch + cuDNN (FP32)                  | This repo vs PyTorch |
+|-----------------------------|----------------------------------------|-----------------------------------------|---------------------|
+| Forward                     | 47.3 ms · 2706 img/s · 6.1 TFLOP/s     | 31.0 ms · 4129 img/s · 9.4 TFLOP/s      | 65%                 |
+| Backward                    | 135 ms · 948 img/s · 4.1 TFLOP/s       | 58.5 ms · 2186 img/s · 9.5 TFLOP/s      | 43%                 |
+| Training step               | 224 ms · 572 img/s · 3.8 TFLOP/s       | 102 ms · 1254 img/s · 8.3 TFLOP/s       | 46%                 |
+
+Most of the gap comes from the backwards pass. The backwards kernels still do integer divisions at runtime (see [Looking at the SASS](#sass)), and the gradient
+kernels for the convolution layer still has small tiles and bank conflicts.
+
+<a id="sass"></a>
 # Looking at the SASS
 
 ## Background

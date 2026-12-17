@@ -2,7 +2,6 @@
 #include "Convolution.h"
 #include "TensorGEMM.h"
 #include "Tensor.h"
-#include "MatMul.h"
 #include "ConvolutionGEMM_kernels.h"
 #include "ReLU.h"
 #include "Optimiser.h"

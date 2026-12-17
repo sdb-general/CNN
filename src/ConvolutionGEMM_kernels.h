@@ -40,8 +40,8 @@ __global__ void Convolution2DGEMM(
   const unsigned BM = 128;
   const unsigned BN = 128;
   const unsigned BK = 8;
-  const unsigned TM = 8;
-  const unsigned TN = 8;
+  // const unsigned TM = 8;
+  // const unsigned TN = 8;
 
   // allocate space for the current blocktile in smem
   __shared__ __align__(16) float As[BM * BK];
@@ -135,8 +135,8 @@ __global__ void Convolution2DGEMM_To_GEMM(
   const unsigned BM = 128;
   const unsigned BN = 128;
   const unsigned BK = 8;
-  const unsigned TM = 8;
-  const unsigned TN = 8;
+  // const unsigned TM = 8;
+  // const unsigned TN = 8;
 
   // allocate space for the current blocktile in smem
   __shared__ __align__(16) float As[BM * BK];

@@ -4,7 +4,6 @@ set(TARGET_NAMES
   pure_large_conv
   test_conv_back_pad_large
   test_alternate_conv
-  test_matmul
   test_gemm
   test_linear_gemm
   test_linear_gemm_backward
