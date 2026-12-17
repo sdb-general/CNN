@@ -99,7 +99,7 @@ To address this, I changed the `filter_size` parameter from a runtime argument t
 ```
 The ÷ `filter_size` division for `filter_y` is a second chain of the same shape (it starts at 0b30, interleaved with the first). Each `%` reuses its quotient and costs 2 more instructions (`IADD3` + `IMAD`). That's `2 × 18 + 2 × 2 = 40`.
 
-Afterwards (filter_size = 5), all four values take just 6 instructions, compared with ~40 before.
+Afterwards (`filter_size = 5`), all four values take just 6 instructions, compared with ~40 before.
 
 ```asm
 IADD3         R26, R0, R19, RZ           // n = global_b_row = B_row + k_idx (not part of the division)
@@ -115,7 +115,7 @@ With the divisor known at compile time, the compiler picks a multiplier that giv
 
 ## How much of a difference does it make?
 
-Profiled with Nsight Compute (clocks locked to base), comparing the before and after builds on conv2, the heaviest layer (5×5, 96 → 256 channels):
+Profiled with Nsight compute, comparing the before and after builds on conv2, the heaviest layer (5×5 filter, 96 channels in, 256 channels out):
 
 | conv2                              | before | after | change |
 |------------------------------------|--------|-------|--------|
@@ -127,18 +127,9 @@ Profiled with Nsight Compute (clocks locked to base), comparing the before and a
 
 The 3×3 layers (conv3–5) improved by around 5%.
 
-Registers per thread, theoretical and achieved occupancy are identical in both builds, so kernel time scales with instructions issued × cycles per instruction, and the two effects account for the whole speedup:
+Registers per thread, theoretical and achieved occupancy are identical in both builds, so kernel time scales with instructions issued × cycles per instruction. Nsight compute
+shows that 5% fewer instructions were issued, mostly achieved by removing the division/correction chains from the start of the k-loop. That also means we spend less time waiting
+for memory loads since we can compute the address more quickly (i.e. without waiting for slow divisions). This could be improved further with a second shared memory buffer
+so that we can load from global memory whilst the compute units are doing FFMAs with the data already in shared memory (overlap compute with loads). The warp scheduler still only
+issuse on 63% of cycles, so the kernel is latency-bound rather than compute-bound.
 
-$$
-0.95 \times \frac{6.37}{6.60} \approx 0.917 \quad\Rightarrow\quad \text{about } 8\% \text{ faster}
-$$
-
-- **Fewer instructions (~5%).** The division chains are gone. The GPU issues one instruction per
-  cycle, so fewer instructions means less time.
-- **Less waiting (~3.5%).** Mostly less waiting on global memory (long scoreboard: 0.85 → 0.64).
-  Likely reason: the loads need the division results for their addresses, so they now start earlier.
-
-Memory throughput rose ~5% too, but only because the same data moved in less time.
-
-The kernel still waits a lot on global memory: it loads a tile, then computes, never both at once.
-Next step: overlap them with double buffering (`cp.async`).
