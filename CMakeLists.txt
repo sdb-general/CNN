@@ -66,3 +66,7 @@ target_include_directories(src_cuda PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 add_subdirectory(examples)
 add_subdirectory(benchmarks)
+
+# GoogleTest unit tests against the PyTorch reference (scripts/conv_reference.py). Run with ctest
+enable_testing()
+add_subdirectory(unit)

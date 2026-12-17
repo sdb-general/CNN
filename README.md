@@ -23,6 +23,21 @@ python scripts/alexnet.py                           # PyTorch reference data for
 ./build/examples/test_alexnet_reference
 ./build/benchmarks/bench.exe
 ```
+## Unit tests
+
+The unit tests in `unit/` use GoogleTest. They check each layer on its own (convolution, linear, ReLU, max pool,
+softmax cross-entropy and the SGD step) against PyTorch, running every forward and backward pass on the same inputs
+that PyTorch used. First generate the reference data with `scripts/conv_reference.py`, which writes it to
+`data/reference/conv` (set `CNN_REFERENCE_DIR` to read it from somewhere else). A test whose reference files are
+missing is skipped, not failed, so rerun the script whenever you change it. The tests are built along with everything
+else, into `build/unit/unit_tests`. If GoogleTest isn't installed, CMake downloads it. Run them through `ctest`, or run
+the binary directly to pick tests with `--gtest_filter`:
+
+```bash
+python scripts/conv_reference.py                    # PyTorch reference data for the unit tests
+cmake --build build -j
+ctest --test-dir build --output-on-failure          # or: ./build/unit/unit_tests --gtest_filter='Convolution.*'
+```
 
 # Training
 
@@ -30,7 +45,7 @@ I trained on ImageNet (ILSVRC2012, 1.28M training images) for 27 epochs, using S
 0.01, much like the original AlexNet paper. Throughput was constant at around 570 images per second on my Nvidia 2080 laptop card.
 
 With the same batch size and GPU, pytorch with cuDNN in fp32 trains an identical network at around 1300 images per second, so my handwritten version achieves
-44% of that, which I'm happy with.
+46% of that, which I'm happy with.
 
 After 27 epochs, the network was achieving around 48% correctness on the validation data, which I'm also happy with. 
 
